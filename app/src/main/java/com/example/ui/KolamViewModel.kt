@@ -1221,6 +1221,16 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
         cloudSync.signInWithGoogle(activity)
     }
 
+    fun createLinkedDriveBackupFile(uri: Uri) {
+        hapticClick()
+        cloudSync.onCreateLinkedDriveBackupFile(uri)
+    }
+
+    fun openExistingLinkedDriveBackupFile(uri: Uri) {
+        hapticClick()
+        cloudSync.onOpenExistingLinkedDriveBackupFile(uri)
+    }
+
     fun consumePendingDriveConsent() {
         cloudSync.consumePendingConsentIntentSender()
     }

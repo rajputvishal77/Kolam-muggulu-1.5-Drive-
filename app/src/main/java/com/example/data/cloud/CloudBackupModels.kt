@@ -27,6 +27,12 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.UnknownHostException
 
+enum class DriveConnectionMode {
+    NONE,
+    LINKED_FILE,
+    OAUTH
+}
+
 data class CloudSyncUser(
     val uid: String,
     val displayName: String,
@@ -79,6 +85,7 @@ data class DriveBackupReadResult(
 
 data class CloudSyncUiState(
     val isSignedIn: Boolean = false,
+    val connectionMode: DriveConnectionMode = DriveConnectionMode.NONE,
     val user: CloudSyncUser? = null,
     val autoSyncEnabled: Boolean = true,
     val isSigningIn: Boolean = false,
@@ -90,6 +97,7 @@ data class CloudSyncUiState(
     val lastSyncedAtMs: Long = 0L,
     val lastSyncedDevice: String = "",
     val backupFileId: String? = null,
+    val linkedFileUri: String? = null,
     val backupFileName: String = CloudBackupRepository.DRIVE_BACKUP_FILE_NAME,
     val backupFileSizeBytes: Long = 0L,
     val pendingConsentIntentSender: IntentSender? = null,

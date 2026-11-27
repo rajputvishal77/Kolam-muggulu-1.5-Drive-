@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -75,7 +77,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.cloud.CloudBackupRepository
 import com.example.data.cloud.CloudSyncUiState
+import com.example.data.cloud.DriveConnectionMode
 import com.example.ui.theme.OrionPolygonBadge
 import com.example.ui.theme.m3SpringPress
 import com.example.ui.theme.segmentedVerticalShape
@@ -88,6 +92,8 @@ fun CloudBackupSubPageContent(
     cloudState: CloudSyncUiState,
     localDesignCount: Int,
     localFavoriteCount: Int,
+    onCreateLinkedDriveFile: (Uri) -> Unit,
+    onLinkExistingDriveFile: (Uri) -> Unit,
     onSignInWithGoogle: (Activity) -> Unit,
     onConsumePendingConsent: () -> Unit,
     onDriveConsentResult: (Int, Intent?) -> Unit,
@@ -104,6 +110,25 @@ fun CloudBackupSubPageContent(
     var showDisconnectConfirm by remember { mutableStateOf(false) }
     var showRestoreConfirm by remember { mutableStateOf(false) }
 
+    // 1. Direct Android Google Drive picker: create single backup file in user's own Google Drive
+    val createDriveFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            onCreateLinkedDriveFile(uri)
+        }
+    }
+
+    // 2. Direct Android Google Drive picker: link existing single backup file from user's Drive
+    val openDriveFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onLinkExistingDriveFile(uri)
+        }
+    }
+
+    // 3. Google Play Services AuthorizationClient consent launcher (OAuth mode)
     val consentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
@@ -112,10 +137,11 @@ fun CloudBackupSubPageContent(
 
     LaunchedEffect(cloudState.pendingConsentIntentSender) {
         val intentSender = cloudState.pendingConsentIntentSender ?: return@LaunchedEffect
-        onConsumePendingConsent()
-        runCatching {
+        val launched = runCatching {
             consentLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-        }.onFailure {
+        }
+        onConsumePendingConsent()
+        if (launched.isFailure) {
             onDriveConsentResult(Activity.RESULT_CANCELED, null)
         }
     }
@@ -128,7 +154,7 @@ fun CloudBackupSubPageContent(
             .fillMaxWidth()
             .testTag("cloud_backup_subpage")
     ) {
-        // 1. Account / Personal Google Drive Hero Card
+        // 1. Personal Google Drive Hero Card
         Surface(
             color = if (cloudState.isSignedIn) {
                 scheme.primaryContainer.copy(alpha = 0.42f)
@@ -169,12 +195,21 @@ fun CloudBackupSubPageContent(
                                 .clip(CircleShape)
                                 .background(scheme.primary)
                         ) {
-                            Text(
-                                text = initials,
-                                style = MaterialTheme.typography.titleMediumEmphasized,
-                                color = scheme.onPrimary,
-                                fontWeight = FontWeight.Bold
-                            )
+                            if (cloudState.connectionMode == DriveConnectionMode.LINKED_FILE) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AddToDrive,
+                                    contentDescription = null,
+                                    tint = scheme.onPrimary,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = initials,
+                                    style = MaterialTheme.typography.titleMediumEmphasized,
+                                    color = scheme.onPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                         Column(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -217,7 +252,11 @@ fun CloudBackupSubPageContent(
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Text(
-                                            text = "Your Google Drive",
+                                            text = if (cloudState.connectionMode == DriveConnectionMode.LINKED_FILE) {
+                                                "Linked Drive File"
+                                            } else {
+                                                "Your Google Drive"
+                                            },
                                             style = MaterialTheme.typography.labelSmallEmphasized,
                                             color = scheme.primary
                                         )
@@ -324,14 +363,67 @@ fun CloudBackupSubPageContent(
                                 color = scheme.onSurface
                             )
                             Text(
-                                text = "Optional · Saves strictly one backup file inside your own Google Drive — never on external app servers.",
+                                text = "Pick your own Google Drive to save strictly one backup file (${CloudBackupRepository.DRIVE_BACKUP_FILE_NAME}) — no external servers.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant
                             )
                         }
                     }
 
+                    // Primary: Direct Google Drive file picker (works on every Android device immediately)
                     Button(
+                        onClick = {
+                            createDriveFileLauncher.launch(CloudBackupRepository.DRIVE_BACKUP_FILE_NAME)
+                        },
+                        enabled = !isBusy,
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .m3SpringPress()
+                            .testTag("cloud_create_drive_file_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddToDrive,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Save Backup in Google Drive",
+                            style = MaterialTheme.typography.labelLargeEmphasized
+                        )
+                    }
+
+                    // Secondary: Link an existing backup file already in Google Drive (e.g. from another phone)
+                    FilledTonalButton(
+                        onClick = {
+                            openDriveFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
+                        enabled = !isBusy,
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 13.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .m3SpringPress()
+                            .testTag("cloud_open_drive_file_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FolderOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Link Existing Drive Backup",
+                            style = MaterialTheme.typography.labelLargeEmphasized
+                        )
+                    }
+
+                    // Optional: Direct OAuth sign-in when Android OAuth SHA-1 is registered
+                    OutlinedButton(
                         onClick = {
                             if (activity != null) {
                                 onSignInWithGoogle(activity)
@@ -339,29 +431,30 @@ fun CloudBackupSubPageContent(
                         },
                         enabled = !isBusy && activity != null,
                         shapes = ButtonDefaults.shapes(),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                        border = BorderStroke(1.dp, scheme.outlineVariant),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 52.dp)
+                            .heightIn(min = 48.dp)
                             .m3SpringPress()
                             .testTag("cloud_sign_in_google_button")
                     ) {
                         if (cloudState.isSigningIn) {
-                            LoadingIndicator(modifier = Modifier.size(20.dp))
+                            LoadingIndicator(modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                text = "Connecting Google Drive…",
+                                text = "Authorizing Google Drive…",
                                 style = MaterialTheme.typography.labelLargeEmphasized
                             )
                         } else {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Login,
                                 contentDescription = null,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Connect Your Google Drive",
+                                text = "Sign in with Google Drive API",
                                 style = MaterialTheme.typography.labelLargeEmphasized
                             )
                         }
@@ -497,7 +590,7 @@ fun CloudBackupSubPageContent(
             )
         }
 
-        // 4. Connected Sync Actions (only enabled when signed in)
+        // 4. Connected Sync Actions
         if (cloudState.isSignedIn) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -622,19 +715,19 @@ fun CloudBackupSubPageContent(
                 CloudFeatureNoteRow(
                     icon = Icons.Rounded.FolderShared,
                     title = "Only One File in Your Own Google Drive",
-                    subtitle = "Updates a single Kolam Studio Backup.json file in your Drive — no duplicate backups and no shared database.",
+                    subtitle = "Choose Google Drive in the file picker to save and overwrite a single Kolam Studio Backup.json file — no duplicate files and no external database.",
                     shape = segmentedVerticalShape(0, 3)
                 )
                 CloudFeatureNoteRow(
                     icon = Icons.Rounded.Lock,
-                    title = "Least-Privilege Drive Permission",
-                    subtitle = "Kolam Muggulu can only access the single backup file it creates, never your other Drive files.",
+                    title = "Private & Zero Extra Permissions",
+                    subtitle = "Kolam Muggulu only accesses the single backup file you select in your Google Drive, never any of your other files.",
                     shape = segmentedVerticalShape(1, 3)
                 )
                 CloudFeatureNoteRow(
                     icon = Icons.Rounded.SettingsBackupRestore,
-                    title = "Designs, Favorites & Settings Across Devices",
-                    subtitle = "Sign in on another Android phone or tablet with the same Google account to restore everything cleanly.",
+                    title = "Restore Across Android Devices",
+                    subtitle = "On another phone or tablet, tap Link Existing Drive Backup and select your Kolam Studio Backup.json from Google Drive.",
                     shape = segmentedVerticalShape(2, 3)
                 )
             }
@@ -664,7 +757,7 @@ fun CloudBackupSubPageContent(
             },
             text = {
                 Text(
-                    text = "Downloads your single backup file (${cloudState.backupFileName}) from your Google Drive, merges all Kolam designs & favorites safely without duplicates, and restores your app preferences.",
+                    text = "Reads your single backup file (${cloudState.backupFileName}) from your Google Drive, merges all Kolam designs & favorites safely without duplicates, and restores your app preferences.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = scheme.onSurfaceVariant
                 )

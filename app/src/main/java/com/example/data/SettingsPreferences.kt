@@ -177,6 +177,8 @@ data class AppSettings(
 @Immutable
 data class DriveSessionMetadata(
     val connected: Boolean = false,
+    val connectionMode: String = "",
+    val linkedFileUri: String = "",
     val accountEmail: String = "",
     val accountName: String = "",
     val accountPhotoUrl: String = "",
@@ -256,6 +258,8 @@ class SettingsPreferences(context: Context) {
         val CLOUD_AUTO_SYNC_ENABLED = booleanPreferencesKey("cloud_auto_sync_enabled")
         val LAST_CLOUD_SYNC_AT_MS = longPreferencesKey("last_cloud_sync_at_ms")
         val DRIVE_CONNECTED = booleanPreferencesKey("drive_connected")
+        val DRIVE_CONNECTION_MODE = stringPreferencesKey("drive_connection_mode")
+        val DRIVE_LINKED_FILE_URI = stringPreferencesKey("drive_linked_file_uri")
         val DRIVE_ACCOUNT_EMAIL = stringPreferencesKey("drive_account_email")
         val DRIVE_ACCOUNT_NAME = stringPreferencesKey("drive_account_name")
         val DRIVE_ACCOUNT_PHOTO_URL = stringPreferencesKey("drive_account_photo_url")
@@ -478,6 +482,8 @@ class SettingsPreferences(context: Context) {
         .map { prefs ->
             DriveSessionMetadata(
                 connected = prefs[Keys.DRIVE_CONNECTED] ?: false,
+                connectionMode = prefs[Keys.DRIVE_CONNECTION_MODE] ?: "",
+                linkedFileUri = prefs[Keys.DRIVE_LINKED_FILE_URI] ?: "",
                 accountEmail = prefs[Keys.DRIVE_ACCOUNT_EMAIL] ?: "",
                 accountName = prefs[Keys.DRIVE_ACCOUNT_NAME] ?: "",
                 accountPhotoUrl = prefs[Keys.DRIVE_ACCOUNT_PHOTO_URL] ?: "",
@@ -491,6 +497,8 @@ class SettingsPreferences(context: Context) {
     suspend fun saveDriveSessionMetadata(metadata: DriveSessionMetadata) {
         dataStore.edit { prefs ->
             prefs[Keys.DRIVE_CONNECTED] = metadata.connected
+            prefs[Keys.DRIVE_CONNECTION_MODE] = metadata.connectionMode.take(32)
+            prefs[Keys.DRIVE_LINKED_FILE_URI] = metadata.linkedFileUri.take(1024)
             prefs[Keys.DRIVE_ACCOUNT_EMAIL] = metadata.accountEmail.take(254)
             prefs[Keys.DRIVE_ACCOUNT_NAME] = metadata.accountName.take(120)
             prefs[Keys.DRIVE_ACCOUNT_PHOTO_URL] = metadata.accountPhotoUrl.take(512)
@@ -503,6 +511,8 @@ class SettingsPreferences(context: Context) {
     suspend fun clearDriveSessionMetadata() {
         dataStore.edit { prefs ->
             prefs[Keys.DRIVE_CONNECTED] = false
+            prefs.remove(Keys.DRIVE_CONNECTION_MODE)
+            prefs.remove(Keys.DRIVE_LINKED_FILE_URI)
             prefs.remove(Keys.DRIVE_ACCOUNT_EMAIL)
             prefs.remove(Keys.DRIVE_ACCOUNT_NAME)
             prefs.remove(Keys.DRIVE_ACCOUNT_PHOTO_URL)

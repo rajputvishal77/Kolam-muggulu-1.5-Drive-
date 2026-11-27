@@ -397,6 +397,8 @@ private fun CloudBackupSubPageHost(viewModel: KolamViewModel) {
         cloudState = cloudSyncState,
         localDesignCount = savedDesigns.size,
         localFavoriteCount = favoriteCount,
+        onCreateLinkedDriveFile = { uri -> viewModel.createLinkedDriveBackupFile(uri) },
+        onLinkExistingDriveFile = { uri -> viewModel.openExistingLinkedDriveBackupFile(uri) },
         onSignInWithGoogle = { act -> viewModel.signInWithGoogleForCloudSync(act) },
         onConsumePendingConsent = { viewModel.consumePendingDriveConsent() },
         onDriveConsentResult = { code, data -> viewModel.handleGoogleDriveConsentResult(code, data) },

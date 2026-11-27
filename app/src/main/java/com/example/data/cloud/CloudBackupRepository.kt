@@ -1,6 +1,9 @@
 package com.example.data.cloud
 
+import android.content.Context
+import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -12,16 +15,21 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
- * Personal Google Drive REST API v3 backup repository (zero Firebase).
+ * Personal Google Drive single-file backup repository (zero Firebase).
  *
- * Strictly enforces ONE canonical backup file (`Kolam Studio Backup.json`) inside the
- * signed-in user's own personal Google Drive. All updates overwrite that single file in-place,
- * and any accidental duplicates are automatically cleaned up.
+ * Supports two real Google Drive paths using the exact same single JSON file format
+ * (`Kolam Studio Backup.json`):
+ * 1. **Linked Single Drive File (Android Storage Access Framework)**: Links directly to
+ *    a single file inside the user's Google Drive app via Android's DocumentsProvider with
+ *    persistable read/write permission. Works on every Android device immediately.
+ * 2. **Google Drive REST API v3 (OAuth `drive.file`)**: Enforces strictly ONE canonical
+ *    backup file in the signed-in user's Google Drive and cleans up duplicates.
  */
 class CloudBackupRepository(
     private val httpClient: OkHttpClient = defaultHttpClient()
@@ -31,7 +39,8 @@ class CloudBackupRepository(
         const val APP_PROPERTY_KEY = "kolamStudioBackup"
         const val APP_PROPERTY_VALUE = "primary"
 
-        private const val USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo"
+        private const val MAX_READ_BYTES = 15 * 1024 * 1024 // 15 MB safety cap
+        private const val DRIVE_ABOUT_URL = "https://www.googleapis.com/drive/v3/about"
         private const val DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files"
         private const val DRIVE_UPLOAD_FILES_URL = "https://www.googleapis.com/upload/drive/v3/files"
         private val SAFE_DRIVE_FILE_ID_REGEX = Regex("^[a-zA-Z0-9_-]{8,160}$")
@@ -43,7 +52,7 @@ class CloudBackupRepository(
             .build()
     }
 
-    // Serializes Drive reads/writes so concurrent auto-sync calls never create duplicate files.
+    // Serializes Drive reads/writes so concurrent auto-sync calls never corrupt or duplicate files.
     private val driveMutex = Mutex()
 
     fun currentDeviceName(): String {
@@ -57,30 +66,165 @@ class CloudBackupRepository(
         return combined.take(120)
     }
 
+    // ─── Linked Single File in Google Drive (Android SAF DocumentsProvider) ──
+
+    fun queryLinkedFileDisplayInfo(context: Context, uri: Uri): Pair<String, Long> {
+        var displayName = DRIVE_BACKUP_FILE_NAME
+        var sizeBytes = 0L
+        runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0) {
+                        val candidate = cursor.getString(nameIdx)?.trim()
+                        if (!candidate.isNullOrBlank()) displayName = candidate.take(120)
+                    }
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                        sizeBytes = cursor.getLong(sizeIdx).coerceAtLeast(0L)
+                    }
+                }
+            }
+        }
+        return displayName to sizeBytes
+    }
+
+    suspend fun writeLinkedBackupFile(
+        context: Context,
+        uri: Uri,
+        document: DriveBackupDocument
+    ): Result<DriveBackupWriteResult> = withContext(Dispatchers.IO) {
+        driveMutex.withLock {
+            try {
+                val jsonBytes = DriveBackupCodec.encode(document).toByteArray(Charsets.UTF_8)
+                val outStream = context.contentResolver.openOutputStream(uri, "wt")
+                    ?: context.contentResolver.openOutputStream(uri, "w")
+                    ?: throw IOException("Could not open your Google Drive backup file for writing. Re-link the file to continue.")
+
+                outStream.use { stream ->
+                    stream.write(jsonBytes)
+                    stream.flush()
+                }
+
+                val (displayName, queriedSize) = queryLinkedFileDisplayInfo(context, uri)
+                val finalSize = queriedSize.takeIf { it > 0L } ?: jsonBytes.size.toLong()
+                val fileMeta = DriveBackupFileMeta(
+                    id = uri.toString(),
+                    name = displayName,
+                    sizeBytes = finalSize,
+                    isPrimaryTagged = true
+                )
+                Result.success(
+                    DriveBackupWriteResult(
+                        fileMeta = fileMeta,
+                        uploadedDesignCount = document.designs.size,
+                        uploadedFavoriteCount = document.designs.count { it.isFavorite },
+                        completedAtMs = document.updatedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    )
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SecurityException) {
+                Result.failure(
+                    IOException("Permission to update your Google Drive file expired. Tap 'Link Existing Drive File' to reconnect it.")
+                )
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
+
+    suspend fun readLinkedBackupFile(
+        context: Context,
+        uri: Uri
+    ): Result<DriveBackupReadResult> = withContext(Dispatchers.IO) {
+        driveMutex.withLock {
+            try {
+                val inputStream = context.contentResolver.openInputStream(uri)
+                    ?: throw IOException("Could not read your linked Google Drive backup file.")
+
+                val buffer = ByteArrayOutputStream()
+                inputStream.use { stream ->
+                    val chunk = ByteArray(16 * 1024)
+                    var totalRead = 0
+                    while (true) {
+                        val count = stream.read(chunk)
+                        if (count < 0) break
+                        totalRead += count
+                        if (totalRead > MAX_READ_BYTES) {
+                            throw IOException("Selected file is too large to be a Kolam Studio backup.")
+                        }
+                        buffer.write(chunk, 0, count)
+                    }
+                }
+
+                val rawJson = buffer.toString(Charsets.UTF_8.name()).trim()
+                val (displayName, queriedSize) = queryLinkedFileDisplayInfo(context, uri)
+                val sizeBytes = queriedSize.takeIf { it > 0L } ?: buffer.size().toLong()
+                val fileMeta = DriveBackupFileMeta(
+                    id = uri.toString(),
+                    name = displayName,
+                    sizeBytes = sizeBytes,
+                    isPrimaryTagged = true
+                )
+                if (rawJson.isEmpty()) {
+                    return@withLock Result.success(DriveBackupReadResult(fileMeta = fileMeta, document = null))
+                }
+                val decoded = DriveBackupCodec.decode(rawJson)
+                Result.success(DriveBackupReadResult(fileMeta = fileMeta, document = decoded))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SecurityException) {
+                Result.failure(
+                    IOException("Permission to read your Google Drive file expired. Re-link the file to restore.")
+                )
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
+
+    // ─── Google Drive REST API v3 (OAuth `drive.file`) ───────────────────────
+
+    /**
+     * Fetches the signed-in Google Drive owner name & email using ONLY the `drive.file` scope
+     * via `/drive/v3/about?fields=user(...)` — no extra OAuth scopes required.
+     */
     suspend fun fetchUserInfo(accessToken: String): Result<CloudSyncUser> = withContext(Dispatchers.IO) {
         try {
+            val url = DRIVE_ABOUT_URL.toHttpUrl()
+                .newBuilder()
+                .addQueryParameter("fields", "user(displayName,emailAddress,photoLink,permissionId)")
+                .build()
+
             val request = Request.Builder()
-                .url(USERINFO_URL)
+                .url(url)
                 .header("Authorization", "Bearer $accessToken")
                 .get()
                 .build()
 
             val body = executeForString(request)
-            val json = JSONObject(body)
-            val sub = json.optString("sub", "").ifBlank { json.optString("email", "google_user") }
-            val email = json.optString("email", "").trim()
-            val name = json.optString("name", "").trim()
+            val userObj = JSONObject(body).optJSONObject("user") ?: JSONObject()
+            val email = userObj.optString("emailAddress", "").trim()
+            val uid = userObj.optString("permissionId", "").ifBlank { email.ifBlank { "drive_user" } }
+            val name = userObj.optString("displayName", "").trim()
                 .ifBlank { email.substringBefore("@").ifBlank { "Google Drive User" } }
-            val picture = json.optString("picture", "").trim().takeIf {
+            val photo = userObj.optString("photoLink", "").trim().takeIf {
                 it.startsWith("https://")
             }
 
             Result.success(
                 CloudSyncUser(
-                    uid = sub,
+                    uid = uid,
                     displayName = name,
                     email = email,
-                    photoUrl = picture
+                    photoUrl = photo
                 )
             )
         } catch (e: CancellationException) {
@@ -90,10 +234,6 @@ class CloudBackupRepository(
         }
     }
 
-    /**
-     * Lists matching Kolam Studio backup files in the user's own Google Drive and resolves
-     * strictly ONE canonical file (plus any duplicate IDs to clean up).
-     */
     suspend fun findCanonicalBackupFile(accessToken: String): Result<CanonicalDriveSelection> =
         withContext(Dispatchers.IO) {
             try {
@@ -106,11 +246,6 @@ class CloudBackupRepository(
             }
         }
 
-    /**
-     * Saves the complete Kolam backup snapshot into strictly ONE file in the user's own Google Drive.
-     * Updates the existing canonical file in-place (PATCH) or creates it once (POST), and removes
-     * any extra duplicate copies so only one backup file ever lives in Drive.
-     */
     suspend fun saveSingleBackup(
         accessToken: String,
         knownFileId: String?,
@@ -139,7 +274,6 @@ class CloudBackupRepository(
                     }
                 } catch (e: DriveApiException) {
                     if (e.statusCode == 404 && targetFileId != null) {
-                        // Cached file was manually deleted in Drive; recreate the single canonical file once.
                         uploadMultipartBackup(
                             accessToken = accessToken,
                             existingFileId = null,
@@ -150,7 +284,6 @@ class CloudBackupRepository(
                     }
                 }
 
-                // Enforce strictly one backup file in the user's Google Drive by removing any extra duplicates.
                 var removedDuplicates = 0
                 for (dupId in selection.duplicateIdsToDelete) {
                     if (dupId != writtenMeta.id && SAFE_DRIVE_FILE_ID_REGEX.matches(dupId)) {
@@ -177,10 +310,6 @@ class CloudBackupRepository(
         }
     }
 
-    /**
-     * Downloads the user's single canonical backup file from their own Google Drive.
-     * Returns `DriveBackupReadResult(null, null)` if the user has not backed up yet.
-     */
     suspend fun downloadSingleBackup(
         accessToken: String,
         knownFileId: String?

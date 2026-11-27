@@ -3,6 +3,7 @@ package com.example.ui
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import com.example.data.AppSettings
 import com.example.data.DriveSessionMetadata
 import com.example.data.KolamRepository
@@ -13,6 +14,7 @@ import com.example.data.cloud.CloudSyncUser
 import com.example.data.cloud.DriveApiException
 import com.example.data.cloud.DriveAuthStepResult
 import com.example.data.cloud.DriveBackupDocument
+import com.example.data.cloud.DriveConnectionMode
 import com.example.data.cloud.GoogleAuthHelper
 import com.example.data.cloud.userFriendlyCloudErrorMessage
 import com.example.engine.KolamDesign
@@ -40,9 +42,13 @@ private enum class PendingDriveAction {
 }
 
 /**
- * Coordinates backup and restore exclusively against the signed-in user's own personal
- * Google Drive using a single canonical backup file (`Kolam Studio Backup.json`).
- * Zero Firebase dependency.
+ * Coordinates single-file personal Google Drive backup and restore (zero Firebase).
+ *
+ * Supports both:
+ * - **Linked Drive File (SAF)**: Persists a direct read/write URI to a single
+ *   `Kolam Studio Backup.json` file chosen in the user's Google Drive app.
+ * - **Google Drive OAuth (`drive.file`)**: Direct REST API v3 sync when Android OAuth
+ *   SHA-1 is configured for the build.
  */
 class CloudSyncCoordinator(
     private val appContext: Context,
@@ -51,7 +57,9 @@ class CloudSyncCoordinator(
     private val onEmitMessage: (String) -> Unit
 ) {
     companion object {
-        private const val TOKEN_SOFT_TTL_MS = 45L * 60L * 1000L // 45 minutes
+        private const val MODE_LINKED_FILE = "LINKED_FILE"
+        private const val MODE_OAUTH = "OAUTH"
+        private const val TOKEN_SOFT_TTL_MS = 45L * 60L * 1000L
         private const val AUTO_SYNC_DEBOUNCE_MS = 1600L
     }
 
@@ -88,32 +96,38 @@ class CloudSyncCoordinator(
         }
         scope.launch(Dispatchers.IO) {
             localRepository.driveSessionMetadata.collect { meta ->
+                val resolvedMode = resolveConnectionMode(meta)
                 _uiState.update { current ->
-                    if (meta.connected) {
-                        val restoredUser = if (meta.accountEmail.isNotBlank() || meta.accountName.isNotBlank()) {
-                            CloudSyncUser(
-                                uid = meta.accountEmail.ifBlank { "drive_user" },
-                                displayName = meta.accountName.ifBlank {
-                                    meta.accountEmail.substringBefore("@").ifBlank { "Google Drive User" }
-                                },
-                                email = meta.accountEmail,
-                                photoUrl = meta.accountPhotoUrl.takeIf { it.isNotBlank() }
-                            )
+                    if (meta.connected && resolvedMode != DriveConnectionMode.NONE) {
+                        val defaultName = if (resolvedMode == DriveConnectionMode.LINKED_FILE) {
+                            "Your Google Drive File"
                         } else {
-                            current.user
+                            "Google Drive Account"
                         }
+                        val restoredUser = CloudSyncUser(
+                            uid = meta.accountEmail.ifBlank { resolvedMode.name.lowercase() },
+                            displayName = meta.accountName.ifBlank {
+                                meta.accountEmail.substringBefore("@").ifBlank { defaultName }
+                            },
+                            email = meta.accountEmail,
+                            photoUrl = meta.accountPhotoUrl.takeIf { it.isNotBlank() }
+                        )
                         current.copy(
                             isSignedIn = true,
+                            connectionMode = resolvedMode,
                             user = restoredUser,
                             backupFileId = meta.backupFileId.takeIf { it.isNotBlank() } ?: current.backupFileId,
+                            linkedFileUri = meta.linkedFileUri.takeIf { it.isNotBlank() } ?: current.linkedFileUri,
                             backupFileName = meta.backupFileName.ifBlank { CloudBackupRepository.DRIVE_BACKUP_FILE_NAME },
                             backupFileSizeBytes = maxOf(current.backupFileSizeBytes, meta.backupFileSizeBytes)
                         )
                     } else if (!current.isSigningIn) {
                         current.copy(
                             isSignedIn = false,
+                            connectionMode = DriveConnectionMode.NONE,
                             user = null,
                             backupFileId = null,
+                            linkedFileUri = null,
                             backupFileSizeBytes = 0L
                         )
                     } else {
@@ -132,9 +146,21 @@ class CloudSyncCoordinator(
         }
     }
 
+    private fun resolveConnectionMode(meta: DriveSessionMetadata): DriveConnectionMode {
+        if (!meta.connected) return DriveConnectionMode.NONE
+        return when (meta.connectionMode) {
+            MODE_LINKED_FILE -> if (meta.linkedFileUri.isNotBlank()) DriveConnectionMode.LINKED_FILE else DriveConnectionMode.NONE
+            MODE_OAUTH -> DriveConnectionMode.OAUTH
+            else -> when {
+                meta.linkedFileUri.isNotBlank() -> DriveConnectionMode.LINKED_FILE
+                meta.accountEmail.isNotBlank() || meta.backupFileId.isNotBlank() -> DriveConnectionMode.OAUTH
+                else -> DriveConnectionMode.NONE
+            }
+        }
+    }
+
     /**
-     * Silently refreshes the user's Google Drive session at startup ONLY if they previously
-     * connected Google Drive. Never pops a consent prompt unexpectedly on launch.
+     * Silently refreshes the connected Google Drive backup on startup without interrupting the user.
      */
     fun attemptSilentAutoSignIn(activity: Activity) {
         if (silentSignInAttempted) return
@@ -142,21 +168,334 @@ class CloudSyncCoordinator(
 
         scope.launch(Dispatchers.IO) {
             val savedMeta = localRepository.getDriveSessionMetadataOnce()
-            if (!savedMeta.connected) return@launch
-
-            when (val auth = GoogleAuthHelper.authorizeDrive(activity)) {
-                is DriveAuthStepResult.Authorized -> {
-                    storeTokenInMemory(auth.accessToken)
-                    refreshProfileAndSnapshotSilently(auth.accessToken, savedMeta)
+            when (resolveConnectionMode(savedMeta)) {
+                DriveConnectionMode.LINKED_FILE -> {
+                    val uri = runCatching { Uri.parse(savedMeta.linkedFileUri) }.getOrNull() ?: return@launch
+                    refreshLinkedFileSilently(uri, savedMeta)
                 }
-                is DriveAuthStepResult.NeedsConsent -> {
-                    // Wait until the user explicitly taps Sync/Restore before requesting consent UI.
+                DriveConnectionMode.OAUTH -> {
+                    when (val auth = GoogleAuthHelper.authorizeDrive(activity)) {
+                        is DriveAuthStepResult.Authorized -> {
+                            storeTokenInMemory(auth.accessToken)
+                            refreshOAuthProfileAndSnapshotSilently(auth.accessToken, savedMeta)
+                        }
+                        else -> Unit
+                    }
                 }
-                DriveAuthStepResult.Cancelled,
-                is DriveAuthStepResult.Error -> Unit
+                DriveConnectionMode.NONE -> Unit
             }
         }
     }
+
+    // ─── Mode 1: Direct Single File in User's Google Drive (Android SAF) ─────
+
+    fun onCreateLinkedDriveBackupFile(uri: Uri) {
+        if (_uiState.value.isSyncing || _uiState.value.isRestoring) return
+        scope.launch(Dispatchers.IO) {
+            _uiState.update {
+                it.copy(
+                    isSigningIn = true,
+                    isSyncing = true,
+                    errorMessage = null,
+                    statusMessage = "Saving your single backup file to Google Drive…"
+                )
+            }
+            takePersistablePermissionQuietly(uri)
+            val (fileName, _) = driveRepository.queryLinkedFileDisplayInfo(appContext, uri)
+            val linkedUser = CloudSyncUser(
+                uid = "linked_drive_file",
+                displayName = "Your Google Drive",
+                email = "Direct single-file link",
+                photoUrl = null
+            )
+            localRepository.saveDriveSessionMetadata(
+                DriveSessionMetadata(
+                    connected = true,
+                    connectionMode = MODE_LINKED_FILE,
+                    linkedFileUri = uri.toString(),
+                    accountEmail = linkedUser.email,
+                    accountName = linkedUser.displayName,
+                    backupFileName = fileName
+                )
+            )
+            _uiState.update {
+                it.copy(
+                    isSignedIn = true,
+                    connectionMode = DriveConnectionMode.LINKED_FILE,
+                    user = linkedUser,
+                    linkedFileUri = uri.toString(),
+                    backupFileName = fileName,
+                    isSigningIn = false
+                )
+            }
+            executeLinkedFileBackup(uri, silent = false)
+        }
+    }
+
+    fun onOpenExistingLinkedDriveBackupFile(uri: Uri) {
+        if (_uiState.value.isSyncing || _uiState.value.isRestoring) return
+        scope.launch(Dispatchers.IO) {
+            _uiState.update {
+                it.copy(
+                    isSigningIn = true,
+                    isRestoring = true,
+                    errorMessage = null,
+                    statusMessage = "Linking & reading your Google Drive backup…"
+                )
+            }
+            takePersistablePermissionQuietly(uri)
+            val (fileName, _) = driveRepository.queryLinkedFileDisplayInfo(appContext, uri)
+            val linkedUser = CloudSyncUser(
+                uid = "linked_drive_file",
+                displayName = "Your Google Drive",
+                email = "Direct single-file link",
+                photoUrl = null
+            )
+            localRepository.saveDriveSessionMetadata(
+                DriveSessionMetadata(
+                    connected = true,
+                    connectionMode = MODE_LINKED_FILE,
+                    linkedFileUri = uri.toString(),
+                    accountEmail = linkedUser.email,
+                    accountName = linkedUser.displayName,
+                    backupFileName = fileName
+                )
+            )
+            _uiState.update {
+                it.copy(
+                    isSignedIn = true,
+                    connectionMode = DriveConnectionMode.LINKED_FILE,
+                    user = linkedUser,
+                    linkedFileUri = uri.toString(),
+                    backupFileName = fileName,
+                    isSigningIn = false
+                )
+            }
+            executeLinkedFileRestore(uri, includeSettings = true, preferCloudOnConflict = true)
+        }
+    }
+
+    private fun takePersistablePermissionQuietly(uri: Uri) {
+        runCatching {
+            appContext.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }.onFailure {
+            runCatching {
+                appContext.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+        }
+    }
+
+    private suspend fun refreshLinkedFileSilently(
+        uri: Uri,
+        savedMeta: DriveSessionMetadata
+    ) = withContext(Dispatchers.IO) {
+        val readRes = driveRepository.readLinkedBackupFile(appContext, uri).getOrNull() ?: return@withContext
+        val doc = readRes.document
+        val fileMeta = readRes.fileMeta
+        if (fileMeta != null) {
+            localRepository.saveDriveSessionMetadata(
+                savedMeta.copy(
+                    backupFileName = fileMeta.name,
+                    backupFileSizeBytes = fileMeta.sizeBytes
+                )
+            )
+        }
+        if (doc != null) {
+            if (_uiState.value.autoSyncEnabled && doc.designs.isNotEmpty()) {
+                mergeCloudDesignsIntoLocal(doc.designs, preferCloudOnConflict = false)
+            }
+            _uiState.update { current ->
+                current.copy(
+                    isSignedIn = true,
+                    connectionMode = DriveConnectionMode.LINKED_FILE,
+                    cloudDesignCount = doc.designs.size,
+                    cloudFavoriteCount = doc.designs.count { it.isFavorite },
+                    hasCloudSettings = doc.settings != null,
+                    lastSyncedAtMs = maxOf(current.lastSyncedAtMs, doc.updatedAtMs),
+                    lastSyncedDevice = doc.deviceName,
+                    backupFileName = fileMeta?.name ?: current.backupFileName,
+                    backupFileSizeBytes = fileMeta?.sizeBytes ?: current.backupFileSizeBytes,
+                    errorMessage = null
+                )
+            }
+        }
+    }
+
+    private suspend fun executeLinkedFileBackup(
+        uri: Uri,
+        silent: Boolean
+    ): Unit = withContext(Dispatchers.IO) {
+        val allLocal = localRepository.ensureAllDesignsHaveCloudSyncIds()
+        val currentSettings = localRepository.settings.first()
+        val nowMs = System.currentTimeMillis()
+        val deviceName = driveRepository.currentDeviceName()
+        val state = _uiState.value
+
+        val document = DriveBackupDocument(
+            schemaVersion = DriveBackupDocument.CURRENT_SCHEMA_VERSION,
+            updatedAtMs = nowMs,
+            deviceName = deviceName,
+            accountEmail = state.user?.email.orEmpty(),
+            accountName = state.user?.displayName.orEmpty(),
+            autoSyncEnabled = state.autoSyncEnabled,
+            settingsUpdatedAtMs = nowMs,
+            settings = currentSettings,
+            designs = allLocal
+        )
+
+        val result = driveRepository.writeLinkedBackupFile(appContext, uri, document)
+        result.onSuccess { writeResult ->
+            localRepository.setLastCloudSyncAtMs(writeResult.completedAtMs)
+            val prevMeta = localRepository.getDriveSessionMetadataOnce()
+            localRepository.saveDriveSessionMetadata(
+                prevMeta.copy(
+                    connected = true,
+                    connectionMode = MODE_LINKED_FILE,
+                    linkedFileUri = uri.toString(),
+                    backupFileName = writeResult.fileMeta.name,
+                    backupFileSizeBytes = writeResult.fileMeta.sizeBytes
+                )
+            )
+            val designLabel = "${writeResult.uploadedDesignCount} design${if (writeResult.uploadedDesignCount == 1) "" else "s"}"
+            val msg = "Saved $designLabel & settings to ${writeResult.fileMeta.name}"
+            _uiState.update {
+                it.copy(
+                    isSyncing = false,
+                    isSigningIn = false,
+                    cloudDesignCount = writeResult.uploadedDesignCount,
+                    cloudFavoriteCount = writeResult.uploadedFavoriteCount,
+                    hasCloudSettings = true,
+                    lastSyncedAtMs = writeResult.completedAtMs,
+                    lastSyncedDevice = deviceName,
+                    backupFileName = writeResult.fileMeta.name,
+                    backupFileSizeBytes = writeResult.fileMeta.sizeBytes,
+                    statusMessage = if (silent) it.statusMessage else msg,
+                    errorMessage = null
+                )
+            }
+            if (!silent) onEmitMessage(msg)
+        }.onFailure { err ->
+            if (!silent) {
+                val friendly = userFriendlyCloudErrorMessage(err)
+                _uiState.update {
+                    it.copy(
+                        isSyncing = false,
+                        isSigningIn = false,
+                        statusMessage = null,
+                        errorMessage = friendly
+                    )
+                }
+                onEmitMessage(friendly)
+            }
+        }
+    }
+
+    private suspend fun executeLinkedFileRestore(
+        uri: Uri,
+        includeSettings: Boolean,
+        preferCloudOnConflict: Boolean
+    ): Unit = withContext(Dispatchers.IO) {
+        val result = driveRepository.readLinkedBackupFile(appContext, uri)
+        result.onSuccess { readResult ->
+            val doc = readResult.document
+            val fileMeta = readResult.fileMeta
+            if (doc == null) {
+                val msg = "Linked file is empty. Tap Back Up Now to save your Kolam designs into it."
+                _uiState.update { it.copy(isRestoring = false, isSigningIn = false, statusMessage = msg, errorMessage = null) }
+                onEmitMessage(msg)
+                return@withContext
+            }
+
+            val plan = mergeCloudDesignsIntoLocal(
+                cloudDesigns = doc.designs,
+                preferCloudOnConflict = preferCloudOnConflict
+            )
+            var appliedSettings = false
+            if (includeSettings && doc.settings != null) {
+                applyRemoteSettingsLocally(doc.settings)
+                appliedSettings = true
+            }
+
+            val nowMs = System.currentTimeMillis()
+            localRepository.setLastCloudSyncAtMs(nowMs)
+            if (fileMeta != null) {
+                val prevMeta = localRepository.getDriveSessionMetadataOnce()
+                localRepository.saveDriveSessionMetadata(
+                    prevMeta.copy(
+                        backupFileName = fileMeta.name,
+                        backupFileSizeBytes = fileMeta.sizeBytes
+                    )
+                )
+            }
+
+            val parts = buildList {
+                if (plan.addedCount > 0) add("${plan.addedCount} added")
+                if (plan.updatedCount > 0) add("${plan.updatedCount} updated")
+                if (appliedSettings) add("settings restored")
+            }
+            val summaryMsg = if (parts.isEmpty()) {
+                "Linked & up to date (${doc.designs.size} design${if (doc.designs.size == 1) "" else "s"} in file)"
+            } else {
+                "Restored from Drive file: ${parts.joinToString(" · ")}"
+            }
+            _uiState.update {
+                it.copy(
+                    isRestoring = false,
+                    isSigningIn = false,
+                    cloudDesignCount = doc.designs.size,
+                    cloudFavoriteCount = doc.designs.count { d -> d.isFavorite },
+                    hasCloudSettings = doc.settings != null,
+                    lastSyncedAtMs = maxOf(nowMs, doc.updatedAtMs),
+                    lastSyncedDevice = doc.deviceName,
+                    backupFileName = fileMeta?.name ?: it.backupFileName,
+                    backupFileSizeBytes = fileMeta?.sizeBytes ?: it.backupFileSizeBytes,
+                    statusMessage = summaryMsg,
+                    errorMessage = null
+                )
+            }
+            onEmitMessage(summaryMsg)
+        }.onFailure { err ->
+            val friendly = userFriendlyCloudErrorMessage(err)
+            _uiState.update { it.copy(isRestoring = false, isSigningIn = false, statusMessage = null, errorMessage = friendly) }
+            onEmitMessage(friendly)
+        }
+    }
+
+    private suspend fun executeLinkedFileRestoreSettingsOnly(uri: Uri): Unit = withContext(Dispatchers.IO) {
+        val result = driveRepository.readLinkedBackupFile(appContext, uri)
+        result.onSuccess { readResult ->
+            val remoteSettings = readResult.document?.settings
+            if (remoteSettings != null) {
+                applyRemoteSettingsLocally(remoteSettings)
+                val msg = "App settings restored from your Google Drive file"
+                _uiState.update {
+                    it.copy(
+                        isRestoring = false,
+                        hasCloudSettings = true,
+                        statusMessage = msg,
+                        errorMessage = null
+                    )
+                }
+                onEmitMessage(msg)
+            } else {
+                val msg = "No settings found in your linked Google Drive file yet"
+                _uiState.update { it.copy(isRestoring = false, statusMessage = msg, errorMessage = null) }
+                onEmitMessage(msg)
+            }
+        }.onFailure { err ->
+            val friendly = userFriendlyCloudErrorMessage(err)
+            _uiState.update { it.copy(isRestoring = false, statusMessage = null, errorMessage = friendly) }
+            onEmitMessage(friendly)
+        }
+    }
+
+    // ─── Mode 2: Google Drive OAuth (`drive.file` REST API v3) ───────────────
 
     fun signInWithGoogle(activity: Activity) {
         if (_uiState.value.isSigningIn || _uiState.value.isSyncing || _uiState.value.isRestoring) return
@@ -229,13 +568,13 @@ class CloudSyncCoordinator(
                 scope.launch(Dispatchers.IO) {
                     when (actionToResume) {
                         PendingDriveAction.CONNECT_AND_SYNC -> completeConnectAndInitialSync(parsed.accessToken)
-                        PendingDriveAction.BACKUP_NOW -> executeBackupWithToken(parsed.accessToken, silent = false)
-                        PendingDriveAction.RESTORE_ALL -> executeRestoreWithToken(
+                        PendingDriveAction.BACKUP_NOW -> executeOAuthBackupWithToken(parsed.accessToken, silent = false)
+                        PendingDriveAction.RESTORE_ALL -> executeOAuthRestoreWithToken(
                             accessToken = parsed.accessToken,
                             includeSettings = true,
                             preferCloudOnConflict = true
                         )
-                        PendingDriveAction.RESTORE_SETTINGS_ONLY -> executeRestoreSettingsOnlyWithToken(parsed.accessToken)
+                        PendingDriveAction.RESTORE_SETTINGS_ONLY -> executeOAuthRestoreSettingsOnlyWithToken(parsed.accessToken)
                     }
                 }
             }
@@ -275,21 +614,34 @@ class CloudSyncCoordinator(
         }
     }
 
+    // ─── Shared Connected Actions (Works for both SAF Linked File & OAuth) ───
+
     fun signOut() {
         autoSyncDebounceJob?.cancel()
         autoSyncDebounceJob = null
         pendingAction = null
         clearTokenInMemory()
 
+        val previousUri = _uiState.value.linkedFileUri
         scope.launch {
             _uiState.update { it.copy(isSyncing = true, statusMessage = "Disconnecting Google Drive…", errorMessage = null) }
             withContext(Dispatchers.IO) {
+                if (!previousUri.isNullOrBlank()) {
+                    runCatching {
+                        val parsed = Uri.parse(previousUri)
+                        appContext.contentResolver.releasePersistableUriPermission(
+                            parsed,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        )
+                    }
+                }
                 localRepository.clearDriveSessionMetadata()
                 GoogleAuthHelper.disconnect(appContext)
             }
             _uiState.update {
                 it.copy(
                     isSignedIn = false,
+                    connectionMode = DriveConnectionMode.NONE,
                     user = null,
                     isSigningIn = false,
                     isSyncing = false,
@@ -299,6 +651,7 @@ class CloudSyncCoordinator(
                     hasCloudSettings = false,
                     lastSyncedDevice = "",
                     backupFileId = null,
+                    linkedFileUri = null,
                     backupFileSizeBytes = 0L,
                     pendingConsentIntentSender = null,
                     statusMessage = "Disconnected · Local designs kept on device",
@@ -320,11 +673,12 @@ class CloudSyncCoordinator(
     }
 
     fun backupNow() {
-        if (!_uiState.value.isSignedIn) {
+        val state = _uiState.value
+        if (!state.isSignedIn) {
             onEmitMessage("Connect your Google Drive first to back up")
             return
         }
-        if (_uiState.value.isSyncing || _uiState.value.isRestoring) return
+        if (state.isSyncing || state.isRestoring) return
 
         scope.launch(Dispatchers.IO) {
             _uiState.update {
@@ -334,8 +688,30 @@ class CloudSyncCoordinator(
                     errorMessage = null
                 )
             }
-            val token = obtainAccessTokenOrRequestConsent(PendingDriveAction.BACKUP_NOW) ?: return@launch
-            executeBackupWithToken(token, silent = false)
+            when (state.connectionMode) {
+                DriveConnectionMode.LINKED_FILE -> {
+                    val uriStr = state.linkedFileUri ?: localRepository.getDriveSessionMetadataOnce().linkedFileUri
+                    val uri = runCatching { Uri.parse(uriStr) }.getOrNull()
+                    if (uri == null || uriStr.isBlank()) {
+                        _uiState.update {
+                            it.copy(
+                                isSyncing = false,
+                                statusMessage = null,
+                                errorMessage = "Linked Google Drive file is missing. Re-select it to back up."
+                            )
+                        }
+                        return@launch
+                    }
+                    executeLinkedFileBackup(uri, silent = false)
+                }
+                DriveConnectionMode.OAUTH -> {
+                    val token = obtainAccessTokenOrRequestConsent(PendingDriveAction.BACKUP_NOW) ?: return@launch
+                    executeOAuthBackupWithToken(token, silent = false)
+                }
+                DriveConnectionMode.NONE -> {
+                    _uiState.update { it.copy(isSyncing = false, statusMessage = null) }
+                }
+            }
         }
     }
 
@@ -343,11 +719,12 @@ class CloudSyncCoordinator(
         includeSettings: Boolean = true,
         preferCloudOnConflict: Boolean = true
     ) {
-        if (!_uiState.value.isSignedIn) {
+        val state = _uiState.value
+        if (!state.isSignedIn) {
             onEmitMessage("Connect your Google Drive first to restore")
             return
         }
-        if (_uiState.value.isSyncing || _uiState.value.isRestoring) return
+        if (state.isSyncing || state.isRestoring) return
 
         scope.launch(Dispatchers.IO) {
             _uiState.update {
@@ -357,17 +734,40 @@ class CloudSyncCoordinator(
                     errorMessage = null
                 )
             }
-            val token = obtainAccessTokenOrRequestConsent(PendingDriveAction.RESTORE_ALL) ?: return@launch
-            executeRestoreWithToken(token, includeSettings, preferCloudOnConflict)
+            when (state.connectionMode) {
+                DriveConnectionMode.LINKED_FILE -> {
+                    val uriStr = state.linkedFileUri ?: localRepository.getDriveSessionMetadataOnce().linkedFileUri
+                    val uri = runCatching { Uri.parse(uriStr) }.getOrNull()
+                    if (uri == null || uriStr.isBlank()) {
+                        _uiState.update {
+                            it.copy(
+                                isRestoring = false,
+                                statusMessage = null,
+                                errorMessage = "Linked Google Drive file is missing. Re-link your backup file."
+                            )
+                        }
+                        return@launch
+                    }
+                    executeLinkedFileRestore(uri, includeSettings, preferCloudOnConflict)
+                }
+                DriveConnectionMode.OAUTH -> {
+                    val token = obtainAccessTokenOrRequestConsent(PendingDriveAction.RESTORE_ALL) ?: return@launch
+                    executeOAuthRestoreWithToken(token, includeSettings, preferCloudOnConflict)
+                }
+                DriveConnectionMode.NONE -> {
+                    _uiState.update { it.copy(isRestoring = false, statusMessage = null) }
+                }
+            }
         }
     }
 
     fun restoreSettingsOnlyFromCloud() {
-        if (!_uiState.value.isSignedIn) {
+        val state = _uiState.value
+        if (!state.isSignedIn) {
             onEmitMessage("Connect your Google Drive first to restore settings")
             return
         }
-        if (_uiState.value.isSyncing || _uiState.value.isRestoring) return
+        if (state.isSyncing || state.isRestoring) return
 
         scope.launch(Dispatchers.IO) {
             _uiState.update {
@@ -377,8 +777,30 @@ class CloudSyncCoordinator(
                     errorMessage = null
                 )
             }
-            val token = obtainAccessTokenOrRequestConsent(PendingDriveAction.RESTORE_SETTINGS_ONLY) ?: return@launch
-            executeRestoreSettingsOnlyWithToken(token)
+            when (state.connectionMode) {
+                DriveConnectionMode.LINKED_FILE -> {
+                    val uriStr = state.linkedFileUri ?: localRepository.getDriveSessionMetadataOnce().linkedFileUri
+                    val uri = runCatching { Uri.parse(uriStr) }.getOrNull()
+                    if (uri == null || uriStr.isBlank()) {
+                        _uiState.update {
+                            it.copy(
+                                isRestoring = false,
+                                statusMessage = null,
+                                errorMessage = "Linked Google Drive file is missing. Re-link your backup file."
+                            )
+                        }
+                        return@launch
+                    }
+                    executeLinkedFileRestoreSettingsOnly(uri)
+                }
+                DriveConnectionMode.OAUTH -> {
+                    val token = obtainAccessTokenOrRequestConsent(PendingDriveAction.RESTORE_SETTINGS_ONLY) ?: return@launch
+                    executeOAuthRestoreSettingsOnlyWithToken(token)
+                }
+                DriveConnectionMode.NONE -> {
+                    _uiState.update { it.copy(isRestoring = false, statusMessage = null) }
+                }
+            }
         }
     }
 
@@ -417,15 +839,25 @@ class CloudSyncCoordinator(
                 if (!state.isSignedIn || !state.autoSyncEnabled || state.isSyncing || state.isRestoring) {
                     return@launch
                 }
-                val token = obtainSilentTokenOnly() ?: return@launch
-                executeBackupWithToken(token, silent = true)
+                when (state.connectionMode) {
+                    DriveConnectionMode.LINKED_FILE -> {
+                        val uriStr = state.linkedFileUri ?: return@launch
+                        val uri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return@launch
+                        executeLinkedFileBackup(uri, silent = true)
+                    }
+                    DriveConnectionMode.OAUTH -> {
+                        val token = obtainSilentTokenOnly() ?: return@launch
+                        executeOAuthBackupWithToken(token, silent = true)
+                    }
+                    DriveConnectionMode.NONE -> Unit
+                }
             } catch (e: CancellationException) {
                 throw e
             }
         }
     }
 
-    // ─── Internal Google Drive Workflows ─────────────────────────────────────
+    // ─── Internal OAuth Workflows ────────────────────────────────────────────
 
     private suspend fun completeConnectAndInitialSync(accessToken: String) = withContext(Dispatchers.IO) {
         _uiState.update {
@@ -449,6 +881,8 @@ class CloudSyncCoordinator(
         val existingMeta = localRepository.getDriveSessionMetadataOnce()
         val updatedSession = DriveSessionMetadata(
             connected = true,
+            connectionMode = MODE_OAUTH,
+            linkedFileUri = "",
             accountEmail = user.email,
             accountName = user.displayName,
             accountPhotoUrl = user.photoUrl.orEmpty(),
@@ -461,13 +895,13 @@ class CloudSyncCoordinator(
         _uiState.update {
             it.copy(
                 isSignedIn = true,
+                connectionMode = DriveConnectionMode.OAUTH,
                 user = user,
                 isSigningIn = false,
                 errorMessage = null
             )
         }
 
-        // 1. Check if a single backup file already exists in this user's Google Drive and merge first
         val downloadRes = driveRepository.downloadSingleBackup(accessToken, updatedSession.backupFileId)
         downloadRes.onSuccess { readResult ->
             val remoteDoc = readResult.document
@@ -480,9 +914,8 @@ class CloudSyncCoordinator(
                 }
             }
 
-            // 2. Write the merged single canonical backup file back to their own Google Drive
             val knownId = readResult.fileMeta?.id ?: updatedSession.backupFileId
-            executeBackupWithToken(
+            executeOAuthBackupWithToken(
                 accessToken = accessToken,
                 silent = false,
                 overrideKnownFileId = knownId,
@@ -501,7 +934,7 @@ class CloudSyncCoordinator(
         }
     }
 
-    private suspend fun refreshProfileAndSnapshotSilently(
+    private suspend fun refreshOAuthProfileAndSnapshotSilently(
         accessToken: String,
         savedMeta: DriveSessionMetadata
     ) = withContext(Dispatchers.IO) {
@@ -514,6 +947,7 @@ class CloudSyncCoordinator(
             localRepository.saveDriveSessionMetadata(
                 savedMeta.copy(
                     connected = true,
+                    connectionMode = MODE_OAUTH,
                     accountEmail = fetchedUser?.email?.ifBlank { savedMeta.accountEmail } ?: savedMeta.accountEmail,
                     accountName = fetchedUser?.displayName?.ifBlank { savedMeta.accountName } ?: savedMeta.accountName,
                     accountPhotoUrl = fetchedUser?.photoUrl ?: savedMeta.accountPhotoUrl,
@@ -531,6 +965,7 @@ class CloudSyncCoordinator(
             _uiState.update { current ->
                 current.copy(
                     isSignedIn = true,
+                    connectionMode = DriveConnectionMode.OAUTH,
                     user = fetchedUser ?: current.user,
                     cloudDesignCount = doc.designs.size,
                     cloudFavoriteCount = doc.designs.count { it.isFavorite },
@@ -546,7 +981,7 @@ class CloudSyncCoordinator(
         }
     }
 
-    private suspend fun executeBackupWithToken(
+    private suspend fun executeOAuthBackupWithToken(
         accessToken: String,
         silent: Boolean,
         overrideKnownFileId: String? = null,
@@ -587,6 +1022,7 @@ class CloudSyncCoordinator(
             localRepository.saveDriveSessionMetadata(
                 prevMeta.copy(
                     connected = true,
+                    connectionMode = MODE_OAUTH,
                     accountEmail = currentState.user?.email?.ifBlank { prevMeta.accountEmail } ?: prevMeta.accountEmail,
                     accountName = currentState.user?.displayName?.ifBlank { prevMeta.accountName } ?: prevMeta.accountName,
                     accountPhotoUrl = currentState.user?.photoUrl ?: prevMeta.accountPhotoUrl,
@@ -629,7 +1065,7 @@ class CloudSyncCoordinator(
                     obtainAccessTokenOrRequestConsent(PendingDriveAction.BACKUP_NOW)
                 }
                 if (refreshed != null) {
-                    executeBackupWithToken(
+                    executeOAuthBackupWithToken(
                         accessToken = refreshed,
                         silent = silent,
                         overrideKnownFileId = knownId,
@@ -647,7 +1083,7 @@ class CloudSyncCoordinator(
         }
     }
 
-    private suspend fun executeRestoreWithToken(
+    private suspend fun executeOAuthRestoreWithToken(
         accessToken: String,
         includeSettings: Boolean,
         preferCloudOnConflict: Boolean,
@@ -721,7 +1157,7 @@ class CloudSyncCoordinator(
                 clearTokenInMemory()
                 val refreshed = obtainAccessTokenOrRequestConsent(PendingDriveAction.RESTORE_ALL)
                 if (refreshed != null) {
-                    executeRestoreWithToken(refreshed, includeSettings, preferCloudOnConflict, allowRetryOnUnauthorized = false)
+                    executeOAuthRestoreWithToken(refreshed, includeSettings, preferCloudOnConflict, allowRetryOnUnauthorized = false)
                     return@withContext
                 }
             }
@@ -731,7 +1167,7 @@ class CloudSyncCoordinator(
         }
     }
 
-    private suspend fun executeRestoreSettingsOnlyWithToken(
+    private suspend fun executeOAuthRestoreSettingsOnlyWithToken(
         accessToken: String,
         allowRetryOnUnauthorized: Boolean = true
     ): Unit = withContext(Dispatchers.IO) {
@@ -764,7 +1200,7 @@ class CloudSyncCoordinator(
                 clearTokenInMemory()
                 val refreshed = obtainAccessTokenOrRequestConsent(PendingDriveAction.RESTORE_SETTINGS_ONLY)
                 if (refreshed != null) {
-                    executeRestoreSettingsOnlyWithToken(refreshed, allowRetryOnUnauthorized = false)
+                    executeOAuthRestoreSettingsOnlyWithToken(refreshed, allowRetryOnUnauthorized = false)
                     return@withContext
                 }
             }
