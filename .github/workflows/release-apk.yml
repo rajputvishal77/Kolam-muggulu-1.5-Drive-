@@ -11,7 +11,7 @@ on:
         required: false
         default: ""
       build_type:
-        description: "Build variant to publish (release requires signing secrets)"
+        description: "Build variant (auto uses release when signing secrets are set, otherwise debug)"
         required: true
         default: "auto"
         type: choice
@@ -37,8 +37,21 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses and install SDK 36
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -n "$SDKMANAGER" ] && [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-36" "build-tools;36.0.0" || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36.1" || true
+          fi
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
@@ -59,9 +72,29 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Restore debug keystore from repository base64 if needed
+          # Ensure .env exists for Secrets Gradle Plugin
+          if [ ! -f .env ]; then
+            if [ -f .env.example ]; then
+              cp .env.example .env
+            else
+              touch .env
+            fi
+          fi
+
+          # Restore debug keystore cleanly (strip CR/LF/spaces), or generate fallback matching app/build.gradle.kts
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
+          fi
+          if [ ! -s debug.keystore ]; then
+            keytool -genkeypair -noprompt \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
 
           HAS_RELEASE_SECRETS="false"
@@ -69,24 +102,16 @@ jobs:
             HAS_RELEASE_SECRETS="true"
           fi
 
-          if [ "$INPUT_BUILD_TYPE" = "release" ]; then
-            if [ "$HAS_RELEASE_SECRETS" != "true" ]; then
-              echo "::error::Release build selected, but RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD repository secrets are not set."
-              exit 1
-            fi
-            VARIANT="release"
-          elif [ "$INPUT_BUILD_TYPE" = "debug" ]; then
+          if [ "$INPUT_BUILD_TYPE" = "debug" ]; then
             VARIANT="debug"
+          elif [ "$HAS_RELEASE_SECRETS" = "true" ]; then
+            VARIANT="release"
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > my-upload-key.jks
           else
-            if [ "$HAS_RELEASE_SECRETS" = "true" ]; then
-              VARIANT="release"
-            else
-              VARIANT="debug"
+            if [ "$INPUT_BUILD_TYPE" = "release" ]; then
+              echo "::warning::Signing secrets (RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are not set; falling back to debug APK."
             fi
-          fi
-
-          if [ "$VARIANT" = "release" ]; then
-            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            VARIANT="debug"
           fi
 
           if [ "$EVENT_NAME" = "push" ]; then
@@ -97,7 +122,6 @@ jobs:
             TAG_NAME="v1.5.0-build.${RUN_NUMBER}"
           fi
 
-          # Validate tag format to keep filenames and git tags clean
           if ! printf '%s' "$TAG_NAME" | grep -Eq '^[A-Za-z0-9._-]+$'; then
             echo "::error::Invalid release tag format: $TAG_NAME"
             exit 1
@@ -108,7 +132,7 @@ jobs:
 
       - name: Build Debug APK
         if: steps.config.outputs.variant == 'debug'
-        run: gradle :app:assembleDebug --no-daemon
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
 
       - name: Build Release APK
         if: steps.config.outputs.variant == 'release'
@@ -116,7 +140,7 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle :app:assembleRelease --no-daemon
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
 
       - name: Package APK with versioned filename
         id: package
@@ -162,6 +186,5 @@ jobs:
           else
             gh release create "$TAG_NAME" "$APK_PATH" \
               --title "Kolam Muggulu ${TAG_NAME}" \
-              --notes "Automated ${VARIANT} APK build for Kolam Muggulu (${TAG_NAME})." \
-              --generate-notes
+              --notes "Automated ${VARIANT} APK build for Kolam Muggulu (${TAG_NAME})."
           fi
