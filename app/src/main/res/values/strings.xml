@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">Kolam Muggulu</string>
+    <string name="app_short_kolam">Kolam</string>
+    <string name="app_short_muggu">Muggu</string>
+    <string name="nav_learn">Learn</string>
+    <string name="nav_draw">Draw</string>
+    <string name="nav_gallery">Gallery</string>
+    <string name="nav_ar">AR</string>
+    <string name="cd_app_icon">Kolam Muggulu emblem</string>
+    <string name="cd_customize_dots">Customize Pulli dots</string>
+    <string name="cd_export_pdf">Export A4 PDF</string>
+    <string name="cd_settings">App settings</string>
+    <string name="cd_navigate_back">Navigate back</string>
+    <string name="cd_cloud_backup">Google Drive backup and sync</string>
+    <string name="cloud_backup_title">Google Drive Backup</string>
+    <string name="cloud_sign_in_google">Connect Your Google Drive</string>
+    <string name="cloud_sign_out">Disconnect Google Drive</string>
+    <string name="cloud_backup_now">Back Up Now</string>
+    <string name="cloud_restore_merge">Restore &amp; Merge</string>
+</resources>

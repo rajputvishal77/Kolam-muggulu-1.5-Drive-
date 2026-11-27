@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="1000"
+    android:viewportHeight="1000">
+
+    <!-- Pure black emblem backdrop matching the attached SVG -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M0,0 H1000 V1000 H0 Z" />
+
+    <group
+        android:pivotX="500"
+        android:pivotY="500"
+        android:scaleX="1.18"
+        android:scaleY="1.18">
+
+        <!-- 8 Traditional Pulli Dots -->
+        <path
+            android:fillColor="#D0D3DC"
+            android:pathData="M500,227.41 A18,18 0 1,0 500,263.41 A18,18 0 1,0 500,227.41 Z" />
+        <path
+            android:fillColor="#D0D3DC"
+            android:pathData="M330.27,397.14 A18,18 0 1,0 330.27,433.14 A18,18 0 1,0 330.27,397.14 Z" />
+        <path
+            android:fillColor="#D0D3DC"
+            android:pathData="M500,397.14 A18,18 0 1,0 500,433.14 A18,18 0 1,0 500,397.14 Z" />
+        <path
+            android:fillColor="#D0D3DC"
+            android:pathData="M669.73,397.14 A18,18 0 1,0 669.73,433.14 A18,18 0 1,0 669.73,397.14 Z" />
+        <path
+            android:fillColor="#D0D3DC"
+            android:pathData="M330.27,566.86 A18,18 0 1,0 330.27,602.86 A18,18 0 1,0 330.27,566.86 Z" />
+        <path
+            android:fillColor="#D0D3DC"
+            android:pathData="M500,566.86 A18,18 0 1,0 500,602.86 A18,18 0 1,0 500,566.86 Z" />
+        <path
+            android:fillColor="#D0D3DC"
+            android:pathData="M669.73,566.86 A18,18 0 1,0 669.73,602.86 A18,18 0 1,0 669.73,566.86 Z" />
+        <path
+            android:fillColor="#D0D3DC"
+            android:pathData="M500,736.59 A18,18 0 1,0 500,772.59 A18,18 0 1,0 500,736.59 Z" />
+
+        <!-- Continuous White Sikku Kolam Loop -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M 463.51 197.04 Q 500.00 160.55 536.49 197.04 L 548.37 208.92 Q 584.86 245.41 548.37 281.90 L 536.49 293.78 Q 500.00 330.27 463.51 366.76 L 451.63 378.65 Q 415.14 415.14 378.65 451.63 L 366.76 463.51 Q 330.27 500.00 293.78 536.49 L 281.90 548.37 Q 245.41 584.86 281.90 621.35 L 293.78 633.24 Q 330.27 669.73 366.76 633.24 L 378.65 621.35 Q 415.14 584.86 451.63 548.37 L 463.51 536.49 Q 500.00 500.00 536.49 463.51 L 548.37 451.63 Q 584.86 415.14 621.35 378.65 L 633.24 366.76 Q 669.73 330.27 706.22 366.76 L 718.10 378.65 Q 754.59 415.14 718.10 451.63 L 706.22 463.51 Q 669.73 500.00 633.24 536.49 L 621.35 548.37 Q 584.86 584.86 548.37 621.35 L 536.49 633.24 Q 500.00 669.73 463.51 706.22 L 451.63 718.10 Q 415.14 754.59 451.63 791.08 L 463.51 802.96 Q 500.00 839.45 536.49 802.96 L 548.37 791.08 Q 584.86 754.59 548.37 718.10 L 536.49 706.22 Q 500.00 669.73 463.51 633.24 L 451.63 621.35 Q 415.14 584.86 378.65 548.37 L 366.76 536.49 Q 330.27 500.00 293.78 463.51 L 281.90 451.63 Q 245.41 415.14 281.90 378.65 L 293.78 366.76 Q 330.27 330.27 366.76 366.76 L 378.65 378.65 Q 415.14 415.14 451.63 451.63 L 463.51 463.51 Q 500.00 500.00 536.49 536.49 L 548.37 548.37 Q 584.86 584.86 621.35 621.35 L 633.24 633.24 Q 669.73 669.73 706.22 633.24 L 718.10 621.35 Q 754.59 584.86 718.10 548.37 L 706.22 536.49 Q 669.73 500.00 633.24 463.51 L 621.35 451.63 Q 584.86 415.14 548.37 378.65 L 536.49 366.76 Q 500.00 330.27 463.51 293.78 L 451.63 281.90 Q 415.14 245.41 451.63 208.92 Z"
+            android:strokeColor="#F8FAFC"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="26" />
+    </group>
+</vector>

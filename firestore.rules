@@ -1,0 +1,242 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default-deny catch-all: every path not explicitly matched below is denied.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ─── Shared Auth & Validation Helpers ────────────────────────────────────
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null && request.auth.uid.size() > 0;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // ─── Entity Validators ───────────────────────────────────────────────────
+    function isValidBackupProfile(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'displayName', 'email', 'deviceName',
+          'designCount', 'favoriteCount', 'autoSyncEnabled',
+          'lastBackupAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'displayName', 'email', 'deviceName',
+          'designCount', 'favoriteCount', 'autoSyncEnabled',
+          'lastBackupAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.userId == userId
+        && isBoundedString(data.displayName, 120)
+        && isBoundedString(data.email, 254)
+        && isNonEmptyString(data.deviceName, 120)
+        && data.designCount is int && data.designCount >= 0 && data.designCount <= 500
+        && data.favoriteCount is int && data.favoriteCount >= 0 && data.favoriteCount <= 500
+        && data.autoSyncEnabled is bool
+        && data.lastBackupAtMs is int && data.lastBackupAtMs >= 0
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCloudDesign(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'name', 'description', 'family', 'formula',
+          'squareRows', 'squareCols', 'diamondPeak', 'rowSequenceText',
+          'dots', 'openGates', 'markerStrokes', 'vertexOffsets',
+          'curvature', 'loopRadius', 'strokeWidth', 'colorMode',
+          'brushColorHex', 'rotationDegrees', 'chalkGlow', 'hideAutoWeave',
+          'favorite', 'localCreatedAtMs', 'localUpdatedAtMs',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'name', 'description', 'family', 'formula',
+          'squareRows', 'squareCols', 'diamondPeak', 'rowSequenceText',
+          'dots', 'openGates', 'markerStrokes', 'vertexOffsets',
+          'curvature', 'loopRadius', 'strokeWidth', 'colorMode',
+          'brushColorHex', 'rotationDegrees', 'chalkGlow', 'hideAutoWeave',
+          'favorite', 'localCreatedAtMs', 'localUpdatedAtMs',
+          'createdAt', 'updatedAt'
+        ])
+        && data.userId == userId
+        && isNonEmptyString(data.name, 120)
+        && isBoundedString(data.description, 400)
+        && data.family in ['SQUARE', 'DIAMOND', 'ROW_SEQUENCE', 'CUSTOM']
+        && isBoundedString(data.formula, 120)
+        && data.squareRows is int && data.squareRows >= 1 && data.squareRows <= 30
+        && data.squareCols is int && data.squareCols >= 1 && data.squareCols <= 30
+        && data.diamondPeak is int && data.diamondPeak >= 1 && data.diamondPeak <= 30
+        && isBoundedString(data.rowSequenceText, 160)
+        && data.dots is list && data.dots.size() <= 1000
+        && data.openGates is list && data.openGates.size() <= 2500
+        && data.markerStrokes is list && data.markerStrokes.size() <= 300
+        && data.vertexOffsets is list && data.vertexOffsets.size() <= 1500
+        && data.curvature is number && data.curvature >= 0 && data.curvature <= 1
+        && data.loopRadius is number && data.loopRadius >= 0.1 && data.loopRadius <= 0.8
+        && data.strokeWidth is number && data.strokeWidth >= 1 && data.strokeWidth <= 24
+        && data.colorMode in ['FESTIVAL', 'SINGLE_BRUSH']
+        && isNonEmptyString(data.brushColorHex, 12)
+        && data.rotationDegrees is number && data.rotationDegrees >= -360 && data.rotationDegrees <= 360
+        && data.chalkGlow is bool
+        && data.hideAutoWeave is bool
+        && data.favorite is bool
+        && data.localCreatedAtMs is int && data.localCreatedAtMs >= 0
+        && data.localUpdatedAtMs is int && data.localUpdatedAtMs >= 0
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function settingsMutableKeys() {
+      return [
+        'homeQuickToggleEnabled', 'homeStartTab', 'boxPlayEnabled',
+        'boxOutsideOpacity', 'stepDivisionMode', 'stepDivideEachCount', 'stepDivideFullCount',
+        'compactStepBar', 'autoStopAtPart', 'topPatternInfo', 'geometricAnalysis',
+        'tapHoldFullPreview', 'showGates', 'symmetryGuides', 'chalkGlow',
+        'inkSplatterEffects', 'touchMagnifierLoupe', 'hapticFeedbackEnabled',
+        'transparentThemeEnabled', 'themeMode', 'themePalette', 'materialYouEnabled',
+        'smoothMotionEnabled', 'compactModeEnabled', 'enable3dFeatures',
+        'arQuickPlaceFallback', 'arFreeOverlayMode', 'arSnapToGrid',
+        'arShowFloorHeightSlider', 'arShowSurfaceGrid', 'arShowStatusBanner',
+        'arAutoTrackSurface', 'splatterShape', 'splatterColorSource', 'splatterCount',
+        'splatterSpreadDp', 'splatterSizeDp', 'splatterDurationMs', 'splatterGravity',
+        'splatterShowRing', 'splatterTrailEnabled', 'floorScaleEnabled', 'floorScaleUnit',
+        'floorWidthSquares', 'floorHeightSquares', 'floorAlignmentMode', 'dotSpacingPx',
+        'dotSizePx', 'gridOpacity', 'showDots', 'dotShape', 'dotColorHex',
+        'drawingPaletteMode', 'activeKolamPaletteId', 'syncPaletteDotColor',
+        'watermarkEnabled', 'shareWatermarkName', 'localUpdatedAtMs', 'updatedAt'
+      ];
+    }
+
+    function isValidCloudSettings(data, userId) {
+      return data.keys().size() == 61
+        && data.keys().hasOnly([
+          'userId', 'createdAt',
+          'homeQuickToggleEnabled', 'homeStartTab', 'boxPlayEnabled',
+          'boxOutsideOpacity', 'stepDivisionMode', 'stepDivideEachCount', 'stepDivideFullCount',
+          'compactStepBar', 'autoStopAtPart', 'topPatternInfo', 'geometricAnalysis',
+          'tapHoldFullPreview', 'showGates', 'symmetryGuides', 'chalkGlow',
+          'inkSplatterEffects', 'touchMagnifierLoupe', 'hapticFeedbackEnabled',
+          'transparentThemeEnabled', 'themeMode', 'themePalette', 'materialYouEnabled',
+          'smoothMotionEnabled', 'compactModeEnabled', 'enable3dFeatures',
+          'arQuickPlaceFallback', 'arFreeOverlayMode', 'arSnapToGrid',
+          'arShowFloorHeightSlider', 'arShowSurfaceGrid', 'arShowStatusBanner',
+          'arAutoTrackSurface', 'splatterShape', 'splatterColorSource', 'splatterCount',
+          'splatterSpreadDp', 'splatterSizeDp', 'splatterDurationMs', 'splatterGravity',
+          'splatterShowRing', 'splatterTrailEnabled', 'floorScaleEnabled', 'floorScaleUnit',
+          'floorWidthSquares', 'floorHeightSquares', 'floorAlignmentMode', 'dotSpacingPx',
+          'dotSizePx', 'gridOpacity', 'showDots', 'dotShape', 'dotColorHex',
+          'drawingPaletteMode', 'activeKolamPaletteId', 'syncPaletteDotColor',
+          'watermarkEnabled', 'shareWatermarkName', 'localUpdatedAtMs', 'updatedAt'
+        ])
+        && data.userId == userId
+        && data.homeStartTab is string && data.homeStartTab.size() <= 32
+        && data.themeMode is string && data.themeMode.size() <= 32
+        && data.themePalette is string && data.themePalette.size() <= 48
+        && data.drawingPaletteMode is string && data.drawingPaletteMode.size() <= 48
+        && data.activeKolamPaletteId is string && data.activeKolamPaletteId.size() <= 64
+        && data.dotColorHex is string && data.dotColorHex.size() <= 12
+        && data.shareWatermarkName is string && data.shareWatermarkName.size() <= 40
+        && data.enable3dFeatures is bool
+        && data.watermarkEnabled is bool
+        && data.boxOutsideOpacity is number && data.boxOutsideOpacity >= 0 && data.boxOutsideOpacity <= 1
+        && data.splatterCount is int && data.splatterCount >= 1 && data.splatterCount <= 30
+        && data.dotSpacingPx is number && data.dotSpacingPx >= 12 && data.dotSpacingPx <= 200
+        && data.localUpdatedAtMs is int && data.localUpdatedAtMs >= 0
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    // ─── User Cloud Backup Root Document ─────────────────────────────────────
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidBackupProfile(incoming(), userId);
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName', 'email', 'deviceName', 'designCount',
+          'favoriteCount', 'autoSyncEnabled', 'lastBackupAtMs', 'updatedAt'
+        ])
+        && isValidBackupProfile(incoming(), userId);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // ─── Synced Kolam Designs & Favorites ──────────────────────────────────
+      match /designs/{designId} {
+        allow get: if isOwner(userId) && isValidId(designId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId)
+          && isValidId(designId)
+          && isValidCloudDesign(incoming(), userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(designId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'name', 'description', 'family', 'formula',
+            'squareRows', 'squareCols', 'diamondPeak', 'rowSequenceText',
+            'dots', 'openGates', 'markerStrokes', 'vertexOffsets',
+            'curvature', 'loopRadius', 'strokeWidth', 'colorMode',
+            'brushColorHex', 'rotationDegrees', 'chalkGlow', 'hideAutoWeave',
+            'favorite', 'localCreatedAtMs', 'localUpdatedAtMs', 'updatedAt'
+          ])
+          && isValidCloudDesign(incoming(), userId);
+
+        allow delete: if isOwner(userId) && isValidId(designId);
+      }
+
+      // ─── Synced Studio Settings ────────────────────────────────────────────
+      match /preferences/{prefId} {
+        allow get: if isOwner(userId) && prefId == 'settings';
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId)
+          && prefId == 'settings'
+          && isValidCloudSettings(incoming(), userId);
+
+        allow update: if isOwner(userId)
+          && prefId == 'settings'
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(settingsMutableKeys())
+          && isValidCloudSettings(incoming(), userId);
+
+        allow delete: if isOwner(userId) && prefId == 'settings';
+      }
+    }
+  }
+}

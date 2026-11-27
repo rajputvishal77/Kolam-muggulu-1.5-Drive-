@@ -1,0 +1,8 @@
+{
+  "name": "Kolam Studio 1.4",
+  "description": "Create, design, and project traditional Kolam patterns using an advanced interactive dot-grid engine and augmented reality.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

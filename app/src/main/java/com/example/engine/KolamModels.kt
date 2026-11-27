@@ -1,0 +1,424 @@
+package com.example.engine
+
+import java.math.BigInteger
+import kotlin.math.abs
+
+/**
+ * Exact 2x integer coordinate for a Pulli dot.
+ * In world/grid units, worldX = x2 / 2f, worldY = y2 / 2f.
+ * Adjacent orthogonal Pulli dots have |dx2| + |dy2| == 2.
+ */
+data class DotCoord(val x2: Int, val y2: Int) {
+    val worldX: Float get() = x2 / 2f
+    val worldY: Float get() = y2 / 2f
+}
+
+/**
+ * Exact 2x integer coordinate for an internal diamond gate midpoint between two adjacent Pulli dots.
+ */
+data class GateCoord(val x2: Int, val y2: Int) {
+    val worldX: Float get() = x2 / 2f
+    val worldY: Float get() = y2 / 2f
+}
+
+data class GateSite(
+    val coord: GateCoord,
+    val dotA: DotCoord,
+    val dotB: DotCoord,
+    val isHorizontalNeighbors: Boolean // true if dotA and dotB differ horizontally (vertical wall)
+)
+
+data class GridPoint(val x: Float, val y: Float)
+
+enum class GridFamily(val label: String) {
+    SQUARE("Square"),
+    DIAMOND("Diamond"),
+    ROW_SEQUENCE("Row Seq"),
+    CUSTOM("Custom")
+}
+
+enum class SymmetryClass(val label: String) {
+    NONE("None"),
+    MIRROR("Mirror"),
+    C2("C2 (180°)"),
+    C4("C4 (90°)"),
+    D4("D4 (8-Way)")
+}
+
+enum class DrawAxisMode(val label: String) {
+    NIL("Nil"),
+    HORI("Hori"),
+    VERT("Vert"),
+    BOTH("Both"),
+    EIGHT_X("8x")
+}
+
+enum class DotShape(val label: String) {
+    CIRCLE("Circle"),
+    RING("Ring"),
+    DIAMOND("Diamond"),
+    CROSS("Cross")
+}
+
+enum class KolamColorMode(val label: String) {
+    FESTIVAL("Festival"),
+    SINGLE_BRUSH("Brush")
+}
+
+enum class StepDivisionMode(val label: String) {
+    DIVIDE_EACH_STROKE("Divide Each Stroke"),
+    DIVIDE_FULL_DESIGN("Divide Full Design")
+}
+
+enum class FloorScaleUnit(val label: String, val unitMultiplier: Float, val suffix: String) {
+    FT_1("1 ft", 1.0f, "ft"),
+    FT_HALF("0.5 ft", 0.5f, "ft"),
+    CM_1("1 cm", 1.0f, "cm"),
+    CM_5("5 cm", 5.0f, "cm"),
+    CM_10("10 cm", 10.0f, "cm"),
+    CM_15("15 cm", 15.0f, "cm"),
+    IN_1("1 in", 1.0f, "in"),
+    IN_6("6 in", 6.0f, "in")
+}
+
+enum class FloorAlignmentMode(val label: String) {
+    SQUARE_EQUALS_DOT_STEP("1 Square = 1 Dot Step"),
+    FIT_KOLAM_TO_PLACE("Fit Kolam to Place")
+}
+
+enum class BoxPreset(val label: String, val gridExtent: Float?) {
+    FREE("Free Square", null),
+    DOT_3X3("3×3", 3.4f),
+    DOT_5X5("5×5", 5.4f),
+    DOT_7X7("7×7", 7.4f)
+}
+
+enum class SplatterShape(val label: String) {
+    DOTS("Dots"),
+    GRAINS("Grains"),
+    DIAMONDS("Diamonds"),
+    STARS("Stars"),
+    RINGS("Rings"),
+    PETALS("Lotus Petals"),
+    SPARKLES("Sparkles"),
+    CONFETTI("Gold Flakes"),
+    SWIRLS("Swirls"),
+    HEARTS("Hearts")
+}
+
+enum class SplatterColorSource(val label: String) {
+    MATCH_BRUSH("Brush"),
+    RICE_WHITE("Rice White"),
+    ROSE_ACCENT("Lotus Rose"),
+    GOLD_KUMKUM("Gold & Red"),
+    HOLI_RAINBOW("Rangoli Mix"),
+    PEACOCK_TEAL("Peacock Teal"),
+    DIYA_EMBER("Diya Glow")
+}
+
+enum class SplatterGravity(val label: String, val factor: Float) {
+    NONE("Float", 0f),
+    SUBTLE("Soft", 0.45f),
+    MEDIUM("Drop", 1.0f)
+}
+
+data class SplatterStyleConfig(
+    val presetId: String = "fine_podi",
+    val shape: SplatterShape = SplatterShape.GRAINS,
+    val colorSource: SplatterColorSource = SplatterColorSource.RICE_WHITE,
+    val dropletCount: Int = 7,
+    val spreadDp: Float = 16f,
+    val sizeDp: Float = 1.6f,
+    val durationMs: Long = 380L,
+    val gravity: SplatterGravity = SplatterGravity.SUBTLE,
+    val showRing: Boolean = false,
+    val trailEnabled: Boolean = false
+)
+
+data class SplatterPreset(
+    val id: String,
+    val name: String,
+    val subtitle: String,
+    val config: SplatterStyleConfig
+)
+
+val BuiltInSplatterPresets: List<SplatterPreset> = listOf(
+    SplatterPreset(
+        id = "fine_podi",
+        name = "Fine Kolam Podi",
+        subtitle = "Crisp, delicate rice-flour grains",
+        config = SplatterStyleConfig(
+            presetId = "fine_podi",
+            shape = SplatterShape.GRAINS,
+            colorSource = SplatterColorSource.RICE_WHITE,
+            dropletCount = 7,
+            spreadDp = 16f,
+            sizeDp = 1.6f,
+            durationMs = 380L,
+            gravity = SplatterGravity.SUBTLE,
+            showRing = false,
+            trailEnabled = false
+        )
+    ),
+    SplatterPreset(
+        id = "minimal_mist",
+        name = "Minimal Mist",
+        subtitle = "Ultra-light dust puff on tap",
+        config = SplatterStyleConfig(
+            presetId = "minimal_mist",
+            shape = SplatterShape.DOTS,
+            colorSource = SplatterColorSource.MATCH_BRUSH,
+            dropletCount = 5,
+            spreadDp = 12f,
+            sizeDp = 1.2f,
+            durationMs = 280L,
+            gravity = SplatterGravity.NONE,
+            showRing = false,
+            trailEnabled = false
+        )
+    ),
+    SplatterPreset(
+        id = "lotus_bloom",
+        name = "Lotus Bloom",
+        subtitle = "Floating temple petals & rose glow",
+        config = SplatterStyleConfig(
+            presetId = "lotus_bloom",
+            shape = SplatterShape.PETALS,
+            colorSource = SplatterColorSource.ROSE_ACCENT,
+            dropletCount = 10,
+            spreadDp = 26f,
+            sizeDp = 2.4f,
+            durationMs = 520L,
+            gravity = SplatterGravity.NONE,
+            showRing = true,
+            trailEnabled = true
+        )
+    ),
+    SplatterPreset(
+        id = "rangoli_holi",
+        name = "Rangoli Prism",
+        subtitle = "Festive multicolor sparkles & glide",
+        config = SplatterStyleConfig(
+            presetId = "rangoli_holi",
+            shape = SplatterShape.SPARKLES,
+            colorSource = SplatterColorSource.HOLI_RAINBOW,
+            dropletCount = 12,
+            spreadDp = 28f,
+            sizeDp = 2.5f,
+            durationMs = 540L,
+            gravity = SplatterGravity.SUBTLE,
+            showRing = true,
+            trailEnabled = true
+        )
+    ),
+    SplatterPreset(
+        id = "diya_embers",
+        name = "Diya Embers",
+        subtitle = "Warm golden flakes drifting softly",
+        config = SplatterStyleConfig(
+            presetId = "diya_embers",
+            shape = SplatterShape.CONFETTI,
+            colorSource = SplatterColorSource.DIYA_EMBER,
+            dropletCount = 11,
+            spreadDp = 24f,
+            sizeDp = 2.3f,
+            durationMs = 500L,
+            gravity = SplatterGravity.SUBTLE,
+            showRing = false,
+            trailEnabled = true
+        )
+    ),
+    SplatterPreset(
+        id = "peacock_swirl",
+        name = "Peacock Swirl",
+        subtitle = "Emerald & teal ribbons with ring",
+        config = SplatterStyleConfig(
+            presetId = "peacock_swirl",
+            shape = SplatterShape.SWIRLS,
+            colorSource = SplatterColorSource.PEACOCK_TEAL,
+            dropletCount = 9,
+            spreadDp = 24f,
+            sizeDp = 2.4f,
+            durationMs = 520L,
+            gravity = SplatterGravity.NONE,
+            showRing = true,
+            trailEnabled = false
+        )
+    ),
+    SplatterPreset(
+        id = "petal_spark",
+        name = "Petal Spark",
+        subtitle = "Diamond & lotus rose accents",
+        config = SplatterStyleConfig(
+            presetId = "petal_spark",
+            shape = SplatterShape.DIAMONDS,
+            colorSource = SplatterColorSource.ROSE_ACCENT,
+            dropletCount = 9,
+            spreadDp = 22f,
+            sizeDp = 2.0f,
+            durationMs = 460L,
+            gravity = SplatterGravity.SUBTLE,
+            showRing = true,
+            trailEnabled = false
+        )
+    ),
+    SplatterPreset(
+        id = "festival_spray",
+        name = "Festival Spray",
+        subtitle = "Vibrant turmeric & kumkum stars",
+        config = SplatterStyleConfig(
+            presetId = "festival_spray",
+            shape = SplatterShape.STARS,
+            colorSource = SplatterColorSource.GOLD_KUMKUM,
+            dropletCount = 12,
+            spreadDp = 28f,
+            sizeDp = 2.4f,
+            durationMs = 560L,
+            gravity = SplatterGravity.MEDIUM,
+            showRing = true,
+            trailEnabled = true
+        )
+    )
+)
+
+data class LoopHandleKey(
+    val dotX2: Int,
+    val dotY2: Int,
+    val gateX2: Int,
+    val gateY2: Int
+)
+
+data class LoopHandleInfo(
+    val key: LoopHandleKey,
+    val dot: DotCoord,
+    val basePoint: GridPoint,
+    val currentPoint: GridPoint,
+    val isPulled: Boolean
+)
+
+data class KolamLoop(
+    val vertices: List<GridPoint>,
+    val sampledPoints: List<GridPoint>,
+    val cumulativeLengths: FloatArray,
+    val arcLength: Float,
+    val signedArea: Float,
+    val minX: Float,
+    val maxX: Float,
+    val minY: Float,
+    val maxY: Float,
+    val colorIndex: Int,
+    val vertexCurvatures: List<Float> = emptyList()
+) {
+    val absArea: Float get() = abs(signedArea)
+}
+
+enum class DrawCanvasTool(val label: String) {
+    WEAVE("Weave"),
+    MARKER("Marker"),
+    PAN("Pan")
+}
+
+enum class MarkerTipPreset(
+    val label: String,
+    val shortLabel: String,
+    val widthDp: Float,
+    val description: String
+) {
+    FINE("Fine Pen", "Fine", 6f, "Crisp 6dp detail line"),
+    CHALK("Chalk Marker", "Chalk", 12f, "Balanced 12dp rice-flour stroke"),
+    BOLD("Bold Brush", "Bold", 18f, "Expressive 18dp festive brush");
+
+    companion object {
+        fun nearestForWidth(widthDp: Float): MarkerTipPreset =
+            entries.minByOrNull { kotlin.math.abs(it.widthDp - widthDp) } ?: CHALK
+    }
+}
+
+data class FreehandMarkerStroke(
+    val points: List<GridPoint>,
+    val colorHex: String = "#FDE047",
+    val widthDp: Float = 11f,
+    val isClosed: Boolean = false
+)
+
+data class SampledMarkerStroke(
+    val sampledPoints: List<GridPoint>,
+    val cumulativeLengths: FloatArray,
+    val arcLength: Float,
+    val colorHex: String,
+    val widthDp: Float,
+    val isClosed: Boolean = false
+)
+
+data class KolamGeometry(
+    val loops: List<KolamLoop>,
+    val gateSites: List<GateSite>,
+    val totalLength: Float,
+    val totalArea: Float,
+    val loopCount: Int,
+    val pingalaIndex: BigInteger,
+    val totalCombinations: BigInteger,
+    val symmetrySupport: List<SymmetryClass>,
+    val minX: Float,
+    val maxX: Float,
+    val minY: Float,
+    val maxY: Float,
+    val loopHandles: List<LoopHandleInfo> = emptyList(),
+    val markerStrokeMetrics: List<SampledMarkerStroke> = emptyList(),
+    val markerTotalLength: Float = 0f
+) {
+    val combinedDrawLength: Float
+        get() = totalLength + markerTotalLength
+}
+
+data class KolamDesign(
+    val id: Long = 0L,
+    val name: String = "3×3 Brahma Mudichu",
+    val description: String = "1-Stroke Sikku Kolam",
+    val family: GridFamily = GridFamily.SQUARE,
+    val formula: String = "3×3",
+    val squareRows: Int = 3,
+    val squareCols: Int = 3,
+    val diamondPeak: Int = 5,
+    val rowSequenceText: String = "1-3-3-1",
+    val dots: List<DotCoord>,
+    val openGates: Map<GateCoord, Boolean>,
+    val freehandStrokes: List<List<GridPoint>> = emptyList(),
+    val markerStrokes: List<FreehandMarkerStroke> = emptyList(),
+    val vertexOffsets: Map<LoopHandleKey, GridPoint> = emptyMap(),
+    val curvature: Float = 0.88f,
+    val loopRadius: Float = 0.45f,
+    val strokeWidth: Float = 4.2f,
+    val colorMode: KolamColorMode = KolamColorMode.FESTIVAL,
+    val brushColorHex: String = "#F8FAFC",
+    val rotationDegrees: Float = 0f,
+    val chalkGlow: Boolean = true,
+    val hideAutoWeave: Boolean = false,
+    val isFavorite: Boolean = false,
+    val isPreloaded: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val cloudSyncId: String = ""
+) {
+    val resolvedMarkerStrokes: List<FreehandMarkerStroke>
+        get() = if (markerStrokes.isNotEmpty()) {
+            markerStrokes
+        } else {
+            freehandStrokes.map { pts ->
+                FreehandMarkerStroke(
+                    points = pts,
+                    colorHex = brushColorHex,
+                    widthDp = 8f
+                )
+            }
+        }
+}
+
+data class DotPreset(
+    val id: Long = 0L,
+    val name: String,
+    val family: GridFamily,
+    val formula: String,
+    val dots: List<DotCoord>,
+    val createdAt: Long = System.currentTimeMillis()
+)
