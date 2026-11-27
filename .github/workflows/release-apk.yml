@@ -66,12 +66,9 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           RUN_NUMBER: ${{ github.run_number }}
-          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-          ALIAS: ${{ secrets.ALIAS }}
-          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
 
@@ -100,31 +97,19 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-          HAS_R0ADKLL_SECRETS="false"
-          if [ -n "$SIGNING_KEY" ] && [ -n "$ALIAS" ] && [ -n "$KEY_STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            HAS_R0ADKLL_SECRETS="true"
-          fi
-
-          HAS_LEGACY_SECRETS="false"
+          HAS_RELEASE_SECRETS="false"
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            HAS_LEGACY_SECRETS="true"
+            HAS_RELEASE_SECRETS="true"
           fi
 
-          SIGN_MODE="none"
           if [ "$INPUT_BUILD_TYPE" = "debug" ]; then
             VARIANT="debug"
-          elif [ "$HAS_R0ADKLL_SECRETS" = "true" ]; then
+          elif [ "$HAS_RELEASE_SECRETS" = "true" ]; then
             VARIANT="release"
-            SIGN_MODE="r0adkll"
-            # Remove any stale upload keystore so AGP builds an unsigned release APK for r0adkll/sign-android-release
-            rm -f my-upload-key.jks
-          elif [ "$HAS_LEGACY_SECRETS" = "true" ]; then
-            VARIANT="release"
-            SIGN_MODE="gradle"
             printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > my-upload-key.jks
           else
             if [ "$INPUT_BUILD_TYPE" = "release" ]; then
-              echo "::warning::Signing secrets (SIGNING_KEY, ALIAS, KEY_STORE_PASSWORD, KEY_PASSWORD) are not set; falling back to debug APK."
+              echo "::warning::Signing secrets (RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are not set; falling back to debug APK."
             fi
             VARIANT="debug"
           fi
@@ -143,30 +128,14 @@ jobs:
           fi
 
           echo "variant=$VARIANT" >> "$GITHUB_OUTPUT"
-          echo "sign_mode=$SIGN_MODE" >> "$GITHUB_OUTPUT"
           echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Build Debug APK
         if: steps.config.outputs.variant == 'debug'
         run: gradle :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Build Release APK (unsigned)
-        if: steps.config.outputs.variant == 'release' && steps.config.outputs.sign_mode == 'r0adkll'
-        run: gradle :app:assembleRelease --no-daemon --stacktrace
-
-      - name: Sign APK
-        id: sign_app
-        if: steps.config.outputs.variant == 'release' && steps.config.outputs.sign_mode == 'r0adkll'
-        uses: r0adkll/sign-android-release@v1
-        with:
-          releaseDirectory: app/build/outputs/apk/release
-          signingKeyBase64: ${{ secrets.SIGNING_KEY }}
-          alias: ${{ secrets.ALIAS }}
-          keyStorePassword: ${{ secrets.KEY_STORE_PASSWORD }}
-          keyPassword: ${{ secrets.KEY_PASSWORD }}
-
-      - name: Build Release APK (Gradle signing)
-        if: steps.config.outputs.variant == 'release' && steps.config.outputs.sign_mode == 'gradle'
+      - name: Build Release APK
+        if: steps.config.outputs.variant == 'release'
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -177,29 +146,17 @@ jobs:
         id: package
         env:
           VARIANT: ${{ steps.config.outputs.variant }}
-          SIGN_MODE: ${{ steps.config.outputs.sign_mode }}
           TAG_NAME: ${{ steps.config.outputs.tag_name }}
-          SIGNED_APK: ${{ steps.sign_app.outputs.signedReleaseFile }}
         run: |
           set -euo pipefail
           if [ "$VARIANT" = "release" ]; then
-            if [ "$SIGN_MODE" = "r0adkll" ] && [ -n "$SIGNED_APK" ] && [ -f "$SIGNED_APK" ]; then
-              SRC_APK="$SIGNED_APK"
-            elif [ "$SIGN_MODE" = "r0adkll" ]; then
-              SRC_APK="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*-signed.apk' | head -n 1 || true)"
-              if [ -z "$SRC_APK" ]; then
-                SRC_APK="app/build/outputs/apk/release/app-release.apk"
-              fi
-            else
-              SRC_APK="app/build/outputs/apk/release/app-release.apk"
-            fi
+            SRC_APK="app/build/outputs/apk/release/app-release.apk"
           else
             SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
           fi
 
           if [ ! -f "$SRC_APK" ]; then
             echo "::error::Expected APK not found at $SRC_APK"
-            ls -la app/build/outputs/apk/release || true
             exit 1
           fi
 
