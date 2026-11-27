@@ -1,0 +1,167 @@
+name: Build & Publish Android APK Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (e.g. v1.5.0). Leave blank for an auto-numbered tag."
+        required: false
+        default: ""
+      build_type:
+        description: "Build variant to publish (release requires signing secrets)"
+        required: true
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - debug
+          - release
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Prepare signing configuration and resolve build variant
+        id: config
+        env:
+          INPUT_BUILD_TYPE: ${{ inputs.build_type || 'auto' }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag || '' }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          # Restore debug keystore from repository base64 if needed
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+
+          HAS_RELEASE_SECRETS="false"
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            HAS_RELEASE_SECRETS="true"
+          fi
+
+          if [ "$INPUT_BUILD_TYPE" = "release" ]; then
+            if [ "$HAS_RELEASE_SECRETS" != "true" ]; then
+              echo "::error::Release build selected, but RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD repository secrets are not set."
+              exit 1
+            fi
+            VARIANT="release"
+          elif [ "$INPUT_BUILD_TYPE" = "debug" ]; then
+            VARIANT="debug"
+          else
+            if [ "$HAS_RELEASE_SECRETS" = "true" ]; then
+              VARIANT="release"
+            else
+              VARIANT="debug"
+            fi
+          fi
+
+          if [ "$VARIANT" = "release" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+          fi
+
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG_NAME="$REF_NAME"
+          elif [ -n "$INPUT_RELEASE_TAG" ]; then
+            TAG_NAME="$INPUT_RELEASE_TAG"
+          else
+            TAG_NAME="v1.5.0-build.${RUN_NUMBER}"
+          fi
+
+          # Validate tag format to keep filenames and git tags clean
+          if ! printf '%s' "$TAG_NAME" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+            echo "::error::Invalid release tag format: $TAG_NAME"
+            exit 1
+          fi
+
+          echo "variant=$VARIANT" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Build Debug APK
+        if: steps.config.outputs.variant == 'debug'
+        run: gradle :app:assembleDebug --no-daemon
+
+      - name: Build Release APK
+        if: steps.config.outputs.variant == 'release'
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle :app:assembleRelease --no-daemon
+
+      - name: Package APK with versioned filename
+        id: package
+        env:
+          VARIANT: ${{ steps.config.outputs.variant }}
+          TAG_NAME: ${{ steps.config.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          if [ "$VARIANT" = "release" ]; then
+            SRC_APK="app/build/outputs/apk/release/app-release.apk"
+          else
+            SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
+          fi
+
+          if [ ! -f "$SRC_APK" ]; then
+            echo "::error::Expected APK not found at $SRC_APK"
+            exit 1
+          fi
+
+          OUT_NAME="kolam-muggulu-${TAG_NAME}-${VARIANT}.apk"
+          mkdir -p release-artifacts
+          cp "$SRC_APK" "release-artifacts/${OUT_NAME}"
+          echo "apk_path=release-artifacts/${OUT_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${OUT_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.apk_name }}
+          path: ${{ steps.package.outputs.apk_path }}
+          retention-days: 30
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.config.outputs.tag_name }}
+          VARIANT: ${{ steps.config.outputs.variant }}
+          APK_PATH: ${{ steps.package.outputs.apk_path }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "$APK_PATH" --clobber
+          else
+            gh release create "$TAG_NAME" "$APK_PATH" \
+              --title "Kolam Muggulu ${TAG_NAME}" \
+              --notes "Automated ${VARIANT} APK build for Kolam Muggulu (${TAG_NAME})." \
+              --generate-notes
+          fi
