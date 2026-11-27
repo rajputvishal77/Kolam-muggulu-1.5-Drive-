@@ -1,6 +1,6 @@
 package com.example
 
-import com.example.data.PhotoCropAspect
+import com.example.data.PhotoCropRect
 import com.example.data.PhotoDoodleStroke
 import com.example.data.PhotoEditSpec
 import com.example.data.PhotoEditorEngine
@@ -33,29 +33,61 @@ class PhotoEditorEngineTest {
     }
 
     @Test
-    fun computeCropRect_producesValidCenteredAspectCropsAndClampsPan() {
-        // Original aspect at 1x zoom returns full frame
-        val full = PhotoEditorEngine.computeCropRect(1600, 1200, PhotoCropAspect.ORIGINAL, 1f, 0f, 0f)
+    fun computeCropRect_mapsFreeformRectAccuratelyAndClampsBounds() {
+        // Full rect returns full frame
+        val full = PhotoEditorEngine.computeCropRect(1600, 1200, PhotoCropRect.FULL)
         assertEquals(0, full.left)
         assertEquals(0, full.top)
         assertEquals(1600, full.width)
         assertEquals(1200, full.height)
 
-        // 1:1 square crop from 1600x1200 produces 1200x1200 centered at x=200
-        val square = PhotoEditorEngine.computeCropRect(1600, 1200, PhotoCropAspect.SQUARE_1_1, 1f, 0f, 0f)
-        assertEquals(1200, square.width)
-        assertEquals(1200, square.height)
-        assertEquals(200, square.left)
-        assertEquals(0, square.top)
+        // Custom freeform crop (top-half drag up from bottom) maps cleanly to pixels
+        val topHalf = PhotoEditorEngine.computeCropRect(
+            1600,
+            1200,
+            PhotoCropRect(left = 0.1f, top = 0f, right = 0.9f, bottom = 0.5f)
+        )
+        assertEquals(160, topHalf.left)
+        assertEquals(0, topHalf.top)
+        assertEquals(1280, topHalf.width)
+        assertEquals(600, topHalf.height)
 
-        // Zoomed 2x + extreme pan stays strictly within image bounds
-        val zoomed = PhotoEditorEngine.computeCropRect(1600, 1200, PhotoCropAspect.WIDE_16_9, 2.5f, 5f, -5f)
-        assertTrue(zoomed.left >= 0)
-        assertTrue(zoomed.top >= 0)
-        assertTrue(zoomed.width > 0)
-        assertTrue(zoomed.height > 0)
-        assertTrue(zoomed.left + zoomed.width <= 1600)
-        assertTrue(zoomed.top + zoomed.height <= 1200)
+        // Out-of-bounds or inverted coordinates clamp safely within image bounds
+        val clamped = PhotoEditorEngine.computeCropRect(
+            1600,
+            1200,
+            PhotoCropRect(left = -0.5f, top = 0.99f, right = 0.01f, bottom = 2.0f)
+        )
+        assertTrue(clamped.left >= 0)
+        assertTrue(clamped.top >= 0)
+        assertTrue(clamped.width > 0)
+        assertTrue(clamped.height > 0)
+        assertTrue(clamped.left + clamped.width <= 1600)
+        assertTrue(clamped.top + clamped.height <= 1200)
+    }
+
+    @Test
+    fun normalizedCropRect_rotationsAndFlipsPreserveVisualRegion() {
+        val topHalf = PhotoCropRect(left = 0f, top = 0f, right = 1f, bottom = 0.5f)
+
+        // Top half rotated 90° clockwise becomes right half
+        val cw = topHalf.rotateClockwise90()
+        assertEquals(0.5f, cw.left, 0.001f)
+        assertEquals(0f, cw.top, 0.001f)
+        assertEquals(1f, cw.right, 0.001f)
+        assertEquals(1f, cw.bottom, 0.001f)
+
+        // Rotating back counter-clockwise restores top half
+        val back = cw.rotateCounterClockwise90()
+        assertEquals(0f, back.left, 0.001f)
+        assertEquals(0f, back.top, 0.001f)
+        assertEquals(1f, back.right, 0.001f)
+        assertEquals(0.5f, back.bottom, 0.001f)
+
+        // Flipping vertically moves top half to bottom half
+        val flippedV = topHalf.flipVertical()
+        assertEquals(0.5f, flippedV.top, 0.001f)
+        assertEquals(1f, flippedV.bottom, 0.001f)
     }
 
     @Test
@@ -64,9 +96,14 @@ class PhotoEditorEngineTest {
         assertFalse(defaultSpec.isModified(defaultWatermark = false))
         assertTrue(defaultSpec.isModified(defaultWatermark = true))
 
+        val croppedOnly = PhotoEditSpec(
+            cropRect = PhotoCropRect(0f, 0f, 1f, 0.6f)
+        )
+        assertTrue(croppedOnly.isModified())
+
         val extreme = PhotoEditSpec(
             rotationDegrees = -90,
-            cropZoom = 9f,
+            cropRect = PhotoCropRect(-0.4f, -0.2f, 1.5f, 1.8f),
             brightness = 2f,
             contrast = 0.1f,
             saturation = 5f,
@@ -75,7 +112,7 @@ class PhotoEditorEngineTest {
         )
         val clean = extreme.sanitized()
         assertEquals(270, clean.rotationDegrees)
-        assertEquals(3f, clean.cropZoom, 0.001f)
+        assertEquals(PhotoCropRect.FULL, clean.cropRect)
         assertEquals(0.4f, clean.brightness, 0.001f)
         assertEquals(0.6f, clean.contrast, 0.001f)
         assertEquals(1.8f, clean.saturation, 0.001f)

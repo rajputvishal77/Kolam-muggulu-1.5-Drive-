@@ -16,7 +16,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -90,11 +89,13 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -103,22 +104,26 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.AppSettings
 import com.example.data.Explore3dAreaStore
 import com.example.data.ExploreUploadStore
-import com.example.data.PhotoCropAspect
+import com.example.data.PhotoCropRect
 import com.example.data.PhotoDoodleStroke
 import com.example.data.PhotoEditSpec
 import com.example.data.PhotoEditorEngine
@@ -129,6 +134,8 @@ import com.example.ui.theme.m3SpringPress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -148,13 +155,25 @@ private val EditorChalkSwatches = listOf(
     "Charcoal Ink" to Color(0xFF1F1D1B)
 )
 
+private enum class CropDragHandle {
+    TOP_LEFT,
+    TOP_RIGHT,
+    BOTTOM_LEFT,
+    BOTTOM_RIGHT,
+    TOP,
+    BOTTOM,
+    LEFT,
+    RIGHT,
+    MOVE
+}
+
 /**
  * Full-screen Material 3 Expressive Photo Editor for taken, imported, and AR-captured Kolam photos.
  *
  * Supports live non-destructive preview of:
  * - Brightness, Contrast, Saturation, Warmth, and Brand Watermark toggle
  * - Kolam-tuned color filter presets with live thumbnail strip
- * - 90° Rotation, Horizontal/Vertical Flip, Aspect-Ratio Cropping, and Pinch/Drag Zoom & Pan
+ * - 90° Rotation, Horizontal/Vertical Flip, and interactive freeform corner/edge drag cropping
  * - Freehand Chalk/Rangoli annotation strokes with Undo & Clear
  * - Instant Sharing of the edited photo and SplitButton Save options
  */
@@ -232,8 +251,37 @@ fun PhotoEditorDialog(
     var selectedWidthFraction by remember { mutableFloatStateOf(0.012f) }
     val activeStrokePoints = remember { mutableStateListOf<Pair<Float, Float>>() }
 
-    val previewImageBitmap: ImageBitmap? = remember(workingSourceBitmap) {
-        workingSourceBitmap?.takeIf { !it.isRecycled }?.asImageBitmap()
+    // Lightweight preview bitmap capped to 1440px for instant orientation updates
+    val previewBaseBitmap: Bitmap? = remember(workingSourceBitmap) {
+        val src = workingSourceBitmap?.takeIf { !it.isRecycled } ?: return@remember null
+        val maxDim = maxOf(src.width, src.height).coerceAtLeast(1)
+        if (maxDim <= 1440) {
+            src
+        } else {
+            val scale = 1440f / maxDim
+            val w = (src.width * scale).roundToInt().coerceAtLeast(1)
+            val h = (src.height * scale).roundToInt().coerceAtLeast(1)
+            runCatching { Bitmap.createScaledBitmap(src, w, h, true) }.getOrDefault(src)
+        }
+    }
+    val originalPreviewImageBitmap: ImageBitmap? = remember(previewBaseBitmap) {
+        previewBaseBitmap?.takeIf { !it.isRecycled }?.asImageBitmap()
+    }
+    val orientedPreviewImageBitmap: ImageBitmap? = remember(
+        previewBaseBitmap,
+        spec.rotationDegrees,
+        spec.flipHorizontal,
+        spec.flipVertical
+    ) {
+        val base = previewBaseBitmap?.takeIf { !it.isRecycled } ?: return@remember null
+        runCatching {
+            PhotoEditorEngine.createOrientedBitmap(
+                source = base,
+                rotationDegrees = spec.rotationDegrees,
+                flipHorizontal = spec.flipHorizontal,
+                flipVertical = spec.flipVertical
+            ).asImageBitmap()
+        }.getOrNull()
     }
     val filterThumbBitmap: ImageBitmap? = remember(workingSourceBitmap) {
         val src = workingSourceBitmap?.takeIf { !it.isRecycled } ?: return@remember null
@@ -249,21 +297,19 @@ fun PhotoEditorDialog(
         else PhotoEditorEngine.buildCombinedColorMatrixValues(spec)
     }
 
-    val animatedRotation by animateFloatAsState(
-        targetValue = if (compareOriginal) 0f else spec.rotationDegrees.toFloat(),
-        animationSpec = motionScheme.defaultSpatialSpec(),
-        label = "photo_editor_rotation"
-    )
-    val animatedFlipX by animateFloatAsState(
-        targetValue = if (!compareOriginal && spec.flipHorizontal) -1f else 1f,
-        animationSpec = motionScheme.defaultSpatialSpec(),
-        label = "photo_editor_flip_x"
-    )
-    val animatedFlipY by animateFloatAsState(
-        targetValue = if (!compareOriginal && spec.flipVertical) -1f else 1f,
-        animationSpec = motionScheme.defaultSpatialSpec(),
-        label = "photo_editor_flip_y"
-    )
+    val fullOrientedDimensions = remember(workingSourceBitmap, spec.rotationDegrees) {
+        val src = workingSourceBitmap?.takeIf { !it.isRecycled }
+        if (src == null) 1 to 1
+        else PhotoEditorEngine.computeOrientedDimensions(src.width, src.height, spec.rotationDegrees)
+    }
+    val fullCropPixelRect = remember(fullOrientedDimensions, spec.cropRect) {
+        PhotoEditorEngine.computeCropRect(
+            orientedW = fullOrientedDimensions.first,
+            orientedH = fullOrientedDimensions.second,
+            cropRect = spec.cropRect
+        )
+    }
+
     val menuChevronRotation by animateFloatAsState(
         targetValue = if (saveMenuExpanded) 180f else 0f,
         animationSpec = motionScheme.fastSpatialSpec(),
@@ -610,9 +656,12 @@ fun PhotoEditorDialog(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
-                    val bmp = previewImageBitmap
+                    val originalBmp = originalPreviewImageBitmap
+                    val orientedBmp = orientedPreviewImageBitmap
+                    val activeBmp = if (compareOriginal) originalBmp else orientedBmp
+
                     when {
                         isLoadingSource -> {
                             Column(
@@ -627,26 +676,41 @@ fun PhotoEditorDialog(
                                 )
                             }
                         }
-                        bmp == null -> {
+                        activeBmp == null -> {
                             Text(
                                 text = loadError ?: "Unable to preview this photo",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = scheme.error
                             )
                         }
-                        else -> {
-                            val (orientedW, orientedH) = PhotoEditorEngine.computeOrientedDimensions(
-                                srcW = bmp.width,
-                                srcH = bmp.height,
-                                rotationDegrees = if (compareOriginal) 0 else spec.rotationDegrees
+                        activeTool == PhotoEditorTool.CROP && !compareOriginal -> {
+                            FreeformCropStage(
+                                imageBitmap = activeBmp,
+                                colorMatrixValues = combinedMatrixValues,
+                                cropRect = spec.cropRect,
+                                doodleStrokes = spec.doodleStrokes,
+                                outputCropWidthPx = fullCropPixelRect.width,
+                                outputCropHeightPx = fullCropPixelRect.height,
+                                onCropRectChange = { updatedRect ->
+                                    spec = spec.copy(cropRect = updatedRect)
+                                },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("photo_editor_crop_stage")
                             )
-                            val orientedRatio = (orientedW.toFloat() / orientedH.toFloat()).coerceIn(0.35f, 3.0f)
-                            val frameRatio = if (compareOriginal) {
-                                orientedRatio
+                        }
+                        else -> {
+                            val previewCrop = if (compareOriginal) {
+                                com.example.data.CropRectSpec(0, 0, activeBmp.width, activeBmp.height)
                             } else {
-                                (spec.cropAspect.ratio ?: orientedRatio).coerceIn(0.35f, 3.0f)
+                                PhotoEditorEngine.computeCropRect(
+                                    orientedW = activeBmp.width,
+                                    orientedH = activeBmp.height,
+                                    cropRect = spec.cropRect
+                                )
                             }
-
+                            val frameRatio = (previewCrop.width.toFloat() / previewCrop.height.toFloat())
+                                .coerceIn(0.25f, 4.0f)
                             val containerRatio = (maxWidth.value / maxHeight.value.coerceAtLeast(1f))
                             val frameModifier = if (frameRatio > containerRatio) {
                                 Modifier
@@ -658,36 +722,15 @@ fun PhotoEditorDialog(
                                     .aspectRatio(frameRatio)
                             }
 
-                            val activeZoom = if (compareOriginal) 1f else spec.cropZoom
-                            val activePanX = if (compareOriginal) 0f else spec.cropPanX
-                            val activePanY = if (compareOriginal) 0f else spec.cropPanY
-
                             Surface(
                                 color = scheme.scrim,
                                 shape = RoundedCornerShape(20.dp),
                                 border = BorderStroke(
-                                    width = if (activeTool == PhotoEditorTool.CROP) 2.dp else 1.dp,
-                                    color = if (activeTool == PhotoEditorTool.CROP) scheme.primary
-                                    else scheme.outlineVariant.copy(alpha = 0.45f)
+                                    width = 1.dp,
+                                    color = scheme.outlineVariant.copy(alpha = 0.45f)
                                 ),
                                 modifier = frameModifier
                                     .clip(RoundedCornerShape(20.dp))
-                                    .pointerInput(activeTool, compareOriginal) {
-                                        if (activeTool != PhotoEditorTool.DRAW && !compareOriginal) {
-                                            detectTransformGestures { _, pan, zoom, _ ->
-                                                val nextZoom = (spec.cropZoom * zoom).coerceIn(1f, 3f)
-                                                val wPx = size.width.toFloat().coerceAtLeast(1f)
-                                                val hPx = size.height.toFloat().coerceAtLeast(1f)
-                                                val nextPanX = (spec.cropPanX + (pan.x / wPx) * 2f).coerceIn(-1f, 1f)
-                                                val nextPanY = (spec.cropPanY + (pan.y / hPx) * 2f).coerceIn(-1f, 1f)
-                                                spec = spec.copy(
-                                                    cropZoom = nextZoom,
-                                                    cropPanX = if (nextZoom <= 1.02f && spec.cropAspect == PhotoCropAspect.ORIGINAL) 0f else nextPanX,
-                                                    cropPanY = if (nextZoom <= 1.02f && spec.cropAspect == PhotoCropAspect.ORIGINAL) 0f else nextPanY
-                                                )
-                                            }
-                                        }
-                                    }
                                     .pointerInput(activeTool, selectedSwatchIdx, selectedWidthFraction, compareOriginal) {
                                         if (activeTool == PhotoEditorTool.DRAW && !compareOriginal) {
                                             detectDragGestures(
@@ -724,97 +767,41 @@ fun PhotoEditorDialog(
                                     .testTag("photo_editor_preview_stage")
                             ) {
                                 Box(modifier = Modifier.fillMaxSize()) {
-                                    // Match aspect ratio swap during 90°/270° preview rotation
-                                    val isQuarterTurn = !compareOriginal && (spec.rotationDegrees == 90 || spec.rotationDegrees == 270)
-                                    val quarterTurnFitScale = if (isQuarterTurn) {
-                                        val srcAspect = (bmp.width.toFloat() / bmp.height.toFloat()).coerceAtLeast(0.25f)
-                                        maxOf(srcAspect, 1f / srcAspect)
-                                    } else {
-                                        1f
-                                    }
+                                    // Pixel-exact cropped preview with live ColorMatrix adjustments
+                                    Canvas(modifier = Modifier.fillMaxSize()) {
+                                        val dstW = size.width.roundToInt().coerceAtLeast(1)
+                                        val dstH = size.height.roundToInt().coerceAtLeast(1)
+                                        drawImage(
+                                            image = activeBmp,
+                                            srcOffset = IntOffset(previewCrop.left, previewCrop.top),
+                                            srcSize = IntSize(previewCrop.width, previewCrop.height),
+                                            dstOffset = IntOffset.Zero,
+                                            dstSize = IntSize(dstW, dstH),
+                                            colorFilter = ColorFilter.colorMatrix(ColorMatrix(combinedMatrixValues))
+                                        )
 
-                                    Image(
-                                        bitmap = bmp,
-                                        contentDescription = "Editable photo preview",
-                                        contentScale = ContentScale.Crop,
-                                        colorFilter = ColorFilter.colorMatrix(ColorMatrix(combinedMatrixValues)),
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .graphicsLayer {
-                                                val totalScale = activeZoom * quarterTurnFitScale
-                                                scaleX = totalScale * animatedFlipX
-                                                scaleY = totalScale * animatedFlipY
-                                                rotationZ = animatedRotation
-                                                val maxShiftX = size.width * ((activeZoom - 1f).coerceAtLeast(0f) * 0.5f)
-                                                val maxShiftY = size.height * ((activeZoom - 1f).coerceAtLeast(0f) * 0.5f)
-                                                translationX = activePanX * maxShiftX
-                                                translationY = activePanY * maxShiftY
-                                            }
-                                    )
-
-                                    // Live Doodle / Chalk Annotation Overlay
-                                    if (!compareOriginal && (spec.doodleStrokes.isNotEmpty() || activeStrokePoints.isNotEmpty())) {
-                                        Canvas(modifier = Modifier.fillMaxSize()) {
-                                            val minSide = min(size.width, size.height).coerceAtLeast(1f)
-                                            fun drawDoodle(points: List<Pair<Float, Float>>, color: Color, widthFrac: Float) {
-                                                if (points.isEmpty()) return
-                                                val strokePx = (widthFrac * minSide).coerceAtLeast(3f)
-                                                if (points.size == 1) {
-                                                    val (nx, ny) = points.first()
-                                                    drawCircle(
-                                                        color = color,
-                                                        radius = strokePx / 2f,
-                                                        center = Offset(nx * size.width, ny * size.height)
-                                                    )
-                                                } else {
-                                                    val p = Path()
-                                                    p.moveTo(points.first().first * size.width, points.first().second * size.height)
-                                                    for (i in 1 until points.size) {
-                                                        val prev = points[i - 1]
-                                                        val curr = points[i]
-                                                        p.quadraticTo(
-                                                            prev.first * size.width,
-                                                            prev.second * size.height,
-                                                            ((prev.first + curr.first) * 0.5f) * size.width,
-                                                            ((prev.second + curr.second) * 0.5f) * size.height
-                                                        )
-                                                    }
-                                                    p.lineTo(points.last().first * size.width, points.last().second * size.height)
-                                                    drawPath(
-                                                        path = p,
-                                                        color = color,
-                                                        style = Stroke(
-                                                            width = strokePx,
-                                                            cap = StrokeCap.Round,
-                                                            join = StrokeJoin.Round
-                                                        )
-                                                    )
-                                                }
-                                            }
-
+                                        if (!compareOriginal && (spec.doodleStrokes.isNotEmpty() || activeStrokePoints.isNotEmpty())) {
                                             spec.doodleStrokes.forEach { stroke ->
-                                                drawDoodle(stroke.points, Color(stroke.colorArgb), stroke.widthFraction)
-                                            }
-                                            if (activeStrokePoints.isNotEmpty()) {
-                                                drawDoodle(
-                                                    activeStrokePoints,
-                                                    EditorChalkSwatches[selectedSwatchIdx].second,
-                                                    selectedWidthFraction
+                                                drawEditorDoodleStroke(
+                                                    points = stroke.points,
+                                                    color = Color(stroke.colorArgb),
+                                                    widthFrac = stroke.widthFraction,
+                                                    rectLeft = 0f,
+                                                    rectTop = 0f,
+                                                    rectWidth = size.width,
+                                                    rectHeight = size.height
                                                 )
                                             }
-                                        }
-                                    }
-
-                                    // Rule-of-thirds crop guide overlay when in Crop tool
-                                    if (activeTool == PhotoEditorTool.CROP && !compareOriginal) {
-                                        Canvas(modifier = Modifier.fillMaxSize()) {
-                                            val guideColor = Color.White.copy(alpha = 0.55f)
-                                            val stroke = 1.dp.toPx()
-                                            for (i in 1..2) {
-                                                val x = size.width * (i / 3f)
-                                                val y = size.height * (i / 3f)
-                                                drawLine(guideColor, Offset(x, 0f), Offset(x, size.height), stroke)
-                                                drawLine(guideColor, Offset(0f, y), Offset(size.width, y), stroke)
+                                            if (activeStrokePoints.isNotEmpty()) {
+                                                drawEditorDoodleStroke(
+                                                    points = activeStrokePoints,
+                                                    color = EditorChalkSwatches[selectedSwatchIdx].second,
+                                                    widthFrac = selectedWidthFraction,
+                                                    rectLeft = 0f,
+                                                    rectTop = 0f,
+                                                    rectWidth = size.width,
+                                                    rectHeight = size.height
+                                                )
                                             }
                                         }
                                     }
@@ -889,6 +876,8 @@ fun PhotoEditorDialog(
                                 PhotoEditorTool.CROP -> {
                                     PhotoEditorCropPanel(
                                         spec = spec,
+                                        croppedWidthPx = fullCropPixelRect.width,
+                                        croppedHeightPx = fullCropPixelRect.height,
                                         onUpdate = { spec = it }
                                     )
                                 }
@@ -1179,29 +1168,434 @@ private fun PhotoEditorFiltersPanel(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
+private fun FreeformCropStage(
+    imageBitmap: ImageBitmap,
+    colorMatrixValues: FloatArray,
+    cropRect: PhotoCropRect,
+    doodleStrokes: List<PhotoDoodleStroke>,
+    outputCropWidthPx: Int,
+    outputCropHeightPx: Int,
+    onCropRectChange: (PhotoCropRect) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val motionScheme = MaterialTheme.motionScheme
+    val density = LocalDensity.current
+
+    var isDragging by remember { mutableStateOf(false) }
+
+    BoxWithConstraints(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+    ) {
+        val stageW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val stageH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val handleMarginPx = with(density) { 20.dp.toPx() }
+        val availW = (stageW - handleMarginPx * 2f).coerceAtLeast(1f)
+        val availH = (stageH - handleMarginPx * 2f).coerceAtLeast(1f)
+
+        val imgAspect = (imageBitmap.width.toFloat() / imageBitmap.height.toFloat()).coerceIn(0.1f, 10f)
+        val availAspect = availW / availH
+        val imgW: Float
+        val imgH: Float
+        if (imgAspect > availAspect) {
+            imgW = availW
+            imgH = (availW / imgAspect).coerceAtMost(availH)
+        } else {
+            imgH = availH
+            imgW = (availH * imgAspect).coerceAtMost(availW)
+        }
+        val imgLeft = (stageW - imgW) * 0.5f
+        val imgTop = (stageH - imgH) * 0.5f
+
+        val latestCrop by rememberUpdatedState(cropRect)
+        val latestOnChange by rememberUpdatedState(onCropRectChange)
+        val latestImgLeft by rememberUpdatedState(imgLeft)
+        val latestImgTop by rememberUpdatedState(imgTop)
+        val latestImgW by rememberUpdatedState(imgW)
+        val latestImgH by rememberUpdatedState(imgH)
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    var activeHandle: CropDragHandle? = null
+                    val cornerRadiusPx = 34.dp.toPx()
+                    val edgeRadiusPx = 30.dp.toPx()
+
+                    detectDragGestures(
+                        onDragStart = { start ->
+                            val r = latestCrop
+                            val cl = latestImgLeft + r.left * latestImgW
+                            val ct = latestImgTop + r.top * latestImgH
+                            val cr = latestImgLeft + r.right * latestImgW
+                            val cb = latestImgTop + r.bottom * latestImgH
+
+                            val corners = listOf(
+                                CropDragHandle.TOP_LEFT to hypot(start.x - cl, start.y - ct),
+                                CropDragHandle.TOP_RIGHT to hypot(start.x - cr, start.y - ct),
+                                CropDragHandle.BOTTOM_LEFT to hypot(start.x - cl, start.y - cb),
+                                CropDragHandle.BOTTOM_RIGHT to hypot(start.x - cr, start.y - cb)
+                            )
+                            val nearestCorner = corners.minByOrNull { it.second }
+                            activeHandle = when {
+                                nearestCorner != null && nearestCorner.second <= cornerRadiusPx -> {
+                                    nearestCorner.first
+                                }
+                                else -> {
+                                    val edgeCandidates = mutableListOf<Pair<CropDragHandle, Float>>()
+                                    if (start.x in (cl - edgeRadiusPx)..(cr + edgeRadiusPx)) {
+                                        val dTop = abs(start.y - ct)
+                                        if (dTop <= edgeRadiusPx) edgeCandidates.add(CropDragHandle.TOP to dTop)
+                                        val dBottom = abs(start.y - cb)
+                                        if (dBottom <= edgeRadiusPx) edgeCandidates.add(CropDragHandle.BOTTOM to dBottom)
+                                    }
+                                    if (start.y in (ct - edgeRadiusPx)..(cb + edgeRadiusPx)) {
+                                        val dLeft = abs(start.x - cl)
+                                        if (dLeft <= edgeRadiusPx) edgeCandidates.add(CropDragHandle.LEFT to dLeft)
+                                        val dRight = abs(start.x - cr)
+                                        if (dRight <= edgeRadiusPx) edgeCandidates.add(CropDragHandle.RIGHT to dRight)
+                                    }
+                                    val nearestEdge = edgeCandidates.minByOrNull { it.second }
+                                    when {
+                                        nearestEdge != null -> nearestEdge.first
+                                        start.x in cl..cr && start.y in ct..cb -> CropDragHandle.MOVE
+                                        else -> null
+                                    }
+                                }
+                            }
+                            isDragging = activeHandle != null
+                        },
+                        onDrag = { change, dragAmount ->
+                            val handle = activeHandle ?: return@detectDragGestures
+                            change.consume()
+                            val dx = dragAmount.x / latestImgW.coerceAtLeast(1f)
+                            val dy = dragAmount.y / latestImgH.coerceAtLeast(1f)
+                            val r = latestCrop
+                            val minSize = PhotoCropRect.MIN_CROP_SIZE
+                            val next = when (handle) {
+                                CropDragHandle.TOP_LEFT -> r.copy(
+                                    left = (r.left + dx).coerceIn(0f, r.right - minSize),
+                                    top = (r.top + dy).coerceIn(0f, r.bottom - minSize)
+                                )
+                                CropDragHandle.TOP_RIGHT -> r.copy(
+                                    right = (r.right + dx).coerceIn(r.left + minSize, 1f),
+                                    top = (r.top + dy).coerceIn(0f, r.bottom - minSize)
+                                )
+                                CropDragHandle.BOTTOM_LEFT -> r.copy(
+                                    left = (r.left + dx).coerceIn(0f, r.right - minSize),
+                                    bottom = (r.bottom + dy).coerceIn(r.top + minSize, 1f)
+                                )
+                                CropDragHandle.BOTTOM_RIGHT -> r.copy(
+                                    right = (r.right + dx).coerceIn(r.left + minSize, 1f),
+                                    bottom = (r.bottom + dy).coerceIn(r.top + minSize, 1f)
+                                )
+                                CropDragHandle.TOP -> r.copy(
+                                    top = (r.top + dy).coerceIn(0f, r.bottom - minSize)
+                                )
+                                CropDragHandle.BOTTOM -> r.copy(
+                                    bottom = (r.bottom + dy).coerceIn(r.top + minSize, 1f)
+                                )
+                                CropDragHandle.LEFT -> r.copy(
+                                    left = (r.left + dx).coerceIn(0f, r.right - minSize)
+                                )
+                                CropDragHandle.RIGHT -> r.copy(
+                                    right = (r.right + dx).coerceIn(r.left + minSize, 1f)
+                                )
+                                CropDragHandle.MOVE -> {
+                                    val w = (r.right - r.left).coerceAtLeast(minSize)
+                                    val h = (r.bottom - r.top).coerceAtLeast(minSize)
+                                    val nl = (r.left + dx).coerceIn(0f, (1f - w).coerceAtLeast(0f))
+                                    val nt = (r.top + dy).coerceIn(0f, (1f - h).coerceAtLeast(0f))
+                                    PhotoCropRect(nl, nt, nl + w, nt + h)
+                                }
+                            }
+                            latestOnChange(next.sanitized())
+                        },
+                        onDragEnd = {
+                            activeHandle = null
+                            isDragging = false
+                        },
+                        onDragCancel = {
+                            activeHandle = null
+                            isDragging = false
+                        }
+                    )
+                }
+        ) {
+            // 1. Draw full oriented photo fitted inside stage margins
+            drawImage(
+                image = imageBitmap,
+                srcOffset = IntOffset.Zero,
+                srcSize = IntSize(imageBitmap.width, imageBitmap.height),
+                dstOffset = IntOffset(imgLeft.roundToInt(), imgTop.roundToInt()),
+                dstSize = IntSize(imgW.roundToInt().coerceAtLeast(1), imgH.roundToInt().coerceAtLeast(1)),
+                colorFilter = ColorFilter.colorMatrix(ColorMatrix(colorMatrixValues))
+            )
+
+            val cl = imgLeft + cropRect.left * imgW
+            val ct = imgTop + cropRect.top * imgH
+            val cr = imgLeft + cropRect.right * imgW
+            val cb = imgTop + cropRect.bottom * imgH
+            val cw = (cr - cl).coerceAtLeast(1f)
+            val ch = (cb - ct).coerceAtLeast(1f)
+            val imgRight = imgLeft + imgW
+            val imgBottom = imgTop + imgH
+
+            // 2. Keep any existing doodle strokes aligned inside the active crop region
+            if (doodleStrokes.isNotEmpty()) {
+                doodleStrokes.forEach { stroke ->
+                    drawEditorDoodleStroke(
+                        points = stroke.points,
+                        color = Color(stroke.colorArgb),
+                        widthFrac = stroke.widthFraction,
+                        rectLeft = cl,
+                        rectTop = ct,
+                        rectWidth = cw,
+                        rectHeight = ch
+                    )
+                }
+            }
+
+            // 3. Dimmed outer scrim covering cropped-out regions
+            val scrimColor = Color.Black.copy(alpha = if (isDragging) 0.68f else 0.56f)
+            if (ct > imgTop) {
+                drawRect(scrimColor, Offset(imgLeft, imgTop), Size(imgW, ct - imgTop))
+            }
+            if (cb < imgBottom) {
+                drawRect(scrimColor, Offset(imgLeft, cb), Size(imgW, imgBottom - cb))
+            }
+            if (cl > imgLeft) {
+                drawRect(scrimColor, Offset(imgLeft, ct), Size(cl - imgLeft, ch))
+            }
+            if (cr < imgRight) {
+                drawRect(scrimColor, Offset(cr, ct), Size(imgRight - cr, ch))
+            }
+
+            // 4. Rule-of-thirds grid lines inside the crop box
+            val gridColor = Color.White.copy(alpha = if (isDragging) 0.62f else 0.30f)
+            val gridStroke = 1.dp.toPx()
+            for (i in 1..2) {
+                val gx = cl + cw * (i / 3f)
+                val gy = ct + ch * (i / 3f)
+                drawLine(gridColor, Offset(gx, ct), Offset(gx, cb), gridStroke)
+                drawLine(gridColor, Offset(cl, gy), Offset(cr, gy), gridStroke)
+            }
+
+            // 5. Crisp white crop frame border
+            drawRect(
+                color = Color.White.copy(alpha = 0.92f),
+                topLeft = Offset(cl, ct),
+                size = Size(cw, ch),
+                style = Stroke(width = 1.5.dp.toPx())
+            )
+
+            // 6. Bold white L-shaped corner handles + center edge bars (with subtle shadow for bright photos)
+            val arm = min(22.dp.toPx(), min(cw, ch) * 0.32f)
+            val hEdgeHalf = min(14.dp.toPx(), cw * 0.18f)
+            val vEdgeHalf = min(14.dp.toPx(), ch * 0.18f)
+            val midX = (cl + cr) * 0.5f
+            val midY = (ct + cb) * 0.5f
+            val handleStroke = 3.5.dp.toPx()
+            val shadowStroke = 5.5.dp.toPx()
+
+            fun drawHandleSegment(start: Offset, end: Offset) {
+                drawLine(
+                    color = Color.Black.copy(alpha = 0.40f),
+                    start = start,
+                    end = end,
+                    strokeWidth = shadowStroke,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = Color.White,
+                    start = start,
+                    end = end,
+                    strokeWidth = handleStroke,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Top-left corner
+            drawHandleSegment(Offset(cl, ct), Offset(cl + arm, ct))
+            drawHandleSegment(Offset(cl, ct), Offset(cl, ct + arm))
+            // Top-right corner
+            drawHandleSegment(Offset(cr, ct), Offset(cr - arm, ct))
+            drawHandleSegment(Offset(cr, ct), Offset(cr, ct + arm))
+            // Bottom-left corner
+            drawHandleSegment(Offset(cl, cb), Offset(cl + arm, cb))
+            drawHandleSegment(Offset(cl, cb), Offset(cl, cb - arm))
+            // Bottom-right corner
+            drawHandleSegment(Offset(cr, cb), Offset(cr - arm, cb))
+            drawHandleSegment(Offset(cr, cb), Offset(cr, cb - arm))
+
+            // Top, bottom, left, right center edge handles
+            if (hEdgeHalf >= 4.dp.toPx()) {
+                drawHandleSegment(Offset(midX - hEdgeHalf, ct), Offset(midX + hEdgeHalf, ct))
+                drawHandleSegment(Offset(midX - hEdgeHalf, cb), Offset(midX + hEdgeHalf, cb))
+            }
+            if (vEdgeHalf >= 4.dp.toPx()) {
+                drawHandleSegment(Offset(cl, midY - vEdgeHalf), Offset(cl, midY + vEdgeHalf))
+                drawHandleSegment(Offset(cr, midY - vEdgeHalf), Offset(cr, midY + vEdgeHalf))
+            }
+        }
+
+        // Live floating dimension badge while dragging a crop handle
+        AnimatedVisibility(
+            visible = isDragging,
+            enter = fadeIn(animationSpec = motionScheme.fastEffectsSpec()),
+            exit = fadeOut(animationSpec = motionScheme.fastEffectsSpec()),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 8.dp)
+        ) {
+            Surface(
+                color = scheme.inverseSurface.copy(alpha = 0.88f),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text(
+                    text = "$outputCropWidthPx × $outputCropHeightPx px",
+                    style = MaterialTheme.typography.labelMediumEmphasized,
+                    color = scheme.inverseOnSurface,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawEditorDoodleStroke(
+    points: List<Pair<Float, Float>>,
+    color: Color,
+    widthFrac: Float,
+    rectLeft: Float,
+    rectTop: Float,
+    rectWidth: Float,
+    rectHeight: Float
+) {
+    if (points.isEmpty()) return
+    val minSide = min(rectWidth, rectHeight).coerceAtLeast(1f)
+    val strokePx = (widthFrac * minSide).coerceAtLeast(3f)
+    if (points.size == 1) {
+        val (nx, ny) = points.first()
+        drawCircle(
+            color = color,
+            radius = strokePx / 2f,
+            center = Offset(rectLeft + nx * rectWidth, rectTop + ny * rectHeight)
+        )
+    } else {
+        val p = Path()
+        p.moveTo(
+            rectLeft + points.first().first * rectWidth,
+            rectTop + points.first().second * rectHeight
+        )
+        for (i in 1 until points.size) {
+            val prev = points[i - 1]
+            val curr = points[i]
+            p.quadraticTo(
+                rectLeft + prev.first * rectWidth,
+                rectTop + prev.second * rectHeight,
+                rectLeft + ((prev.first + curr.first) * 0.5f) * rectWidth,
+                rectTop + ((prev.second + curr.second) * 0.5f) * rectHeight
+            )
+        }
+        p.lineTo(
+            rectLeft + points.last().first * rectWidth,
+            rectTop + points.last().second * rectHeight
+        )
+        drawPath(
+            path = p,
+            color = color,
+            style = Stroke(
+                width = strokePx,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
 private fun PhotoEditorCropPanel(
     spec: PhotoEditSpec,
+    croppedWidthPx: Int,
+    croppedHeightPx: Int,
     onUpdate: (PhotoEditSpec) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val hasCropOrTransform = !spec.cropRect.isFull ||
+        spec.rotationDegrees != 0 ||
+        spec.flipHorizontal ||
+        spec.flipVertical
+    val cropAreaPercent = (spec.cropRect.width * spec.cropRect.height * 100f)
+        .roundToInt()
+        .coerceIn(1, 100)
+
     Column(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        // Transform buttons: Rotate L / Rotate R / Flip H / Flip V / Reset Crop
+        // Freeform Crop status card
+        Surface(
+            color = scheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("photo_editor_crop_status")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Crop,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (spec.cropRect.isFull) "Freeform Crop"
+                        else "Cropped · $croppedWidthPx × $croppedHeightPx px",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Drag any corner or edge handle on the photo",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    color = if (spec.cropRect.isFull) scheme.surfaceContainerHighest else scheme.primaryContainer,
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = if (spec.cropRect.isFull) "Full" else "$cropAreaPercent%",
+                        style = MaterialTheme.typography.labelSmallEmphasized,
+                        color = if (spec.cropRect.isFull) scheme.onSurfaceVariant else scheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        // Transform & Reset buttons: Rotate L / Rotate R / Mirror H / Flip V / Reset Crop
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
             FilledTonalIconButton(
-                onClick = {
-                    onUpdate(
-                        spec.copy(
-                            rotationDegrees = PhotoEditorEngine.normalizeRotation(spec.rotationDegrees - 90)
-                        )
-                    )
-                },
+                onClick = { onUpdate(spec.rotatedCounterClockwise90()) },
                 shapes = IconButtonDefaults.shapes(),
                 modifier = Modifier
                     .size(48.dp)
@@ -1214,13 +1608,7 @@ private fun PhotoEditorCropPanel(
             }
 
             FilledTonalIconButton(
-                onClick = {
-                    onUpdate(
-                        spec.copy(
-                            rotationDegrees = PhotoEditorEngine.normalizeRotation(spec.rotationDegrees + 90)
-                        )
-                    )
-                },
+                onClick = { onUpdate(spec.rotatedClockwise90()) },
                 shapes = IconButtonDefaults.shapes(),
                 modifier = Modifier
                     .size(48.dp)
@@ -1233,7 +1621,7 @@ private fun PhotoEditorCropPanel(
             }
 
             FilledTonalIconButton(
-                onClick = { onUpdate(spec.copy(flipHorizontal = !spec.flipHorizontal)) },
+                onClick = { onUpdate(spec.flippedHorizontally()) },
                 shapes = IconButtonDefaults.shapes(),
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                     containerColor = if (spec.flipHorizontal) scheme.primaryContainer else scheme.surfaceContainerHigh,
@@ -1245,12 +1633,12 @@ private fun PhotoEditorCropPanel(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Flip,
-                    contentDescription = "Flip photo horizontally"
+                    contentDescription = "Mirror photo horizontally"
                 )
             }
 
             FilledTonalIconButton(
-                onClick = { onUpdate(spec.copy(flipVertical = !spec.flipVertical)) },
+                onClick = { onUpdate(spec.flippedVertically()) },
                 shapes = IconButtonDefaults.shapes(),
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                     containerColor = if (spec.flipVertical) scheme.primaryContainer else scheme.surfaceContainerHigh,
@@ -1276,85 +1664,26 @@ private fun PhotoEditorCropPanel(
                             rotationDegrees = 0,
                             flipHorizontal = false,
                             flipVertical = false,
-                            cropAspect = PhotoCropAspect.ORIGINAL,
-                            cropZoom = 1f,
-                            cropPanX = 0f,
-                            cropPanY = 0f
+                            cropRect = PhotoCropRect.FULL
                         )
                     )
                 },
+                enabled = hasCropOrTransform,
                 shapes = ButtonDefaults.shapes(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("photo_editor_reset_crop")
             ) {
+                Icon(
+                    imageVector = Icons.Rounded.RestartAlt,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
                 Text("Reset Crop", style = MaterialTheme.typography.labelMedium)
             }
         }
-
-        // Aspect Ratio Connected ButtonGroup
-        val aspects = PhotoCropAspect.entries
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(
-                androidx.compose.material3.ButtonGroupDefaults.ConnectedSpaceBetween
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            aspects.forEachIndexed { idx, aspect ->
-                val selected = spec.cropAspect == aspect
-                val shapes = when (idx) {
-                    0 -> androidx.compose.material3.ButtonGroupDefaults.connectedLeadingButtonShapes()
-                    aspects.lastIndex -> androidx.compose.material3.ButtonGroupDefaults.connectedTrailingButtonShapes()
-                    else -> androidx.compose.material3.ButtonGroupDefaults.connectedMiddleButtonShapes()
-                }
-                ToggleButton(
-                    checked = selected,
-                    onCheckedChange = {
-                        onUpdate(spec.copy(cropAspect = aspect, cropPanX = 0f, cropPanY = 0f))
-                    },
-                    shapes = shapes,
-                    colors = ToggleButtonDefaults.toggleButtonColors(
-                        containerColor = scheme.surfaceContainerHigh,
-                        contentColor = scheme.onSurfaceVariant,
-                        checkedContainerColor = scheme.secondaryContainer,
-                        checkedContentColor = scheme.onSecondaryContainer
-                    ),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("photo_editor_aspect_${aspect.name.lowercase()}")
-                ) {
-                    Text(
-                        text = aspect.label,
-                        style = if (selected) MaterialTheme.typography.labelSmallEmphasized
-                        else MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        // Zoom slider (also supports direct pinch & drag on the photo)
-        EditorSliderRow(
-            label = "Zoom",
-            value = spec.cropZoom,
-            valueRange = 1f..3f,
-            displayText = String.format("%.1fx", spec.cropZoom),
-            onValueChange = { next ->
-                onUpdate(
-                    spec.copy(
-                        cropZoom = next,
-                        cropPanX = if (next <= 1.02f && spec.cropAspect == PhotoCropAspect.ORIGINAL) 0f else spec.cropPanX,
-                        cropPanY = if (next <= 1.02f && spec.cropAspect == PhotoCropAspect.ORIGINAL) 0f else spec.cropPanY
-                    )
-                )
-            },
-            onReset = { onUpdate(spec.copy(cropZoom = 1f, cropPanX = 0f, cropPanY = 0f)) },
-            testTag = "photo_editor_slider_zoom"
-        )
     }
 }
 

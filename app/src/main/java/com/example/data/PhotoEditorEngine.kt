@@ -33,14 +33,69 @@ enum class PhotoFilterPreset(val label: String) {
 }
 
 /**
- * Aspect ratio presets for cropping captured or imported Kolam photos.
+ * Normalized freeform crop rectangle in [0f..1f] coordinates relative to the
+ * oriented (rotated + flipped) photo.
  */
-enum class PhotoCropAspect(val label: String, val ratio: Float?) {
-    ORIGINAL("Original", null),
-    SQUARE_1_1("1:1", 1f),
-    PORTRAIT_4_5("4:5", 4f / 5f),
-    LANDSCAPE_4_3("4:3", 4f / 3f),
-    WIDE_16_9("16:9", 16f / 9f)
+data class PhotoCropRect(
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 1f,
+    val bottom: Float = 1f
+) {
+    val width: Float get() = (right - left).coerceAtLeast(MIN_CROP_SIZE)
+    val height: Float get() = (bottom - top).coerceAtLeast(MIN_CROP_SIZE)
+
+    val isFull: Boolean
+        get() = left <= 0.002f && top <= 0.002f && right >= 0.998f && bottom >= 0.998f
+
+    fun sanitized(): PhotoCropRect {
+        var l = left.coerceIn(0f, 1f - MIN_CROP_SIZE)
+        var t = top.coerceIn(0f, 1f - MIN_CROP_SIZE)
+        var r = right.coerceIn(l + MIN_CROP_SIZE, 1f)
+        var b = bottom.coerceIn(t + MIN_CROP_SIZE, 1f)
+        if (r - l < MIN_CROP_SIZE) {
+            r = (l + MIN_CROP_SIZE).coerceAtMost(1f)
+            l = (r - MIN_CROP_SIZE).coerceAtLeast(0f)
+        }
+        if (b - t < MIN_CROP_SIZE) {
+            b = (t + MIN_CROP_SIZE).coerceAtMost(1f)
+            t = (b - MIN_CROP_SIZE).coerceAtLeast(0f)
+        }
+        return PhotoCropRect(left = l, top = t, right = r, bottom = b)
+    }
+
+    fun rotateClockwise90(): PhotoCropRect = PhotoCropRect(
+        left = 1f - bottom,
+        top = left,
+        right = 1f - top,
+        bottom = right
+    ).sanitized()
+
+    fun rotateCounterClockwise90(): PhotoCropRect = PhotoCropRect(
+        left = top,
+        top = 1f - right,
+        right = bottom,
+        bottom = 1f - left
+    ).sanitized()
+
+    fun flipHorizontal(): PhotoCropRect = PhotoCropRect(
+        left = 1f - right,
+        top = top,
+        right = 1f - left,
+        bottom = bottom
+    ).sanitized()
+
+    fun flipVertical(): PhotoCropRect = PhotoCropRect(
+        left = left,
+        top = 1f - bottom,
+        right = right,
+        bottom = 1f - top
+    ).sanitized()
+
+    companion object {
+        const val MIN_CROP_SIZE = 0.08f
+        val FULL = PhotoCropRect(0f, 0f, 1f, 1f)
+    }
 }
 
 /**
@@ -60,10 +115,7 @@ data class PhotoEditSpec(
     val rotationDegrees: Int = 0,
     val flipHorizontal: Boolean = false,
     val flipVertical: Boolean = false,
-    val cropAspect: PhotoCropAspect = PhotoCropAspect.ORIGINAL,
-    val cropZoom: Float = 1f,
-    val cropPanX: Float = 0f,
-    val cropPanY: Float = 0f,
+    val cropRect: PhotoCropRect = PhotoCropRect.FULL,
     val brightness: Float = 0f,
     val contrast: Float = 1f,
     val saturation: Float = 1f,
@@ -75,13 +127,35 @@ data class PhotoEditSpec(
 ) {
     fun sanitized(): PhotoEditSpec = copy(
         rotationDegrees = PhotoEditorEngine.normalizeRotation(rotationDegrees),
-        cropZoom = cropZoom.coerceIn(1f, 3f),
-        cropPanX = cropPanX.coerceIn(-1f, 1f),
-        cropPanY = cropPanY.coerceIn(-1f, 1f),
+        cropRect = cropRect.sanitized(),
         brightness = brightness.coerceIn(-0.4f, 0.4f),
         contrast = contrast.coerceIn(0.6f, 1.6f),
         saturation = saturation.coerceIn(0f, 1.8f),
         warmth = warmth.coerceIn(-0.35f, 0.35f)
+    )
+
+    fun rotatedClockwise90(): PhotoEditSpec = copy(
+        rotationDegrees = PhotoEditorEngine.normalizeRotation(rotationDegrees + 90),
+        flipHorizontal = flipVertical,
+        flipVertical = flipHorizontal,
+        cropRect = cropRect.rotateClockwise90()
+    )
+
+    fun rotatedCounterClockwise90(): PhotoEditSpec = copy(
+        rotationDegrees = PhotoEditorEngine.normalizeRotation(rotationDegrees - 90),
+        flipHorizontal = flipVertical,
+        flipVertical = flipHorizontal,
+        cropRect = cropRect.rotateCounterClockwise90()
+    )
+
+    fun flippedHorizontally(): PhotoEditSpec = copy(
+        flipHorizontal = !flipHorizontal,
+        cropRect = cropRect.flipHorizontal()
+    )
+
+    fun flippedVertically(): PhotoEditSpec = copy(
+        flipVertical = !flipVertical,
+        cropRect = cropRect.flipVertical()
     )
 
     fun isModified(defaultWatermark: Boolean = false): Boolean {
@@ -89,10 +163,7 @@ data class PhotoEditSpec(
         return clean.rotationDegrees != 0 ||
             clean.flipHorizontal ||
             clean.flipVertical ||
-            clean.cropAspect != PhotoCropAspect.ORIGINAL ||
-            abs(clean.cropZoom - 1f) > 0.01f ||
-            abs(clean.cropPanX) > 0.005f ||
-            abs(clean.cropPanY) > 0.005f ||
+            !clean.cropRect.isFull ||
             abs(clean.brightness) > 0.005f ||
             abs(clean.contrast - 1f) > 0.005f ||
             abs(clean.saturation - 1f) > 0.005f ||
@@ -141,43 +212,55 @@ object PhotoEditorEngine {
     fun computeCropRect(
         orientedW: Int,
         orientedH: Int,
-        aspect: PhotoCropAspect,
-        zoom: Float,
-        panX: Float,
-        panY: Float
+        cropRect: PhotoCropRect
     ): CropRectSpec {
         val w = orientedW.coerceAtLeast(1)
         val h = orientedH.coerceAtLeast(1)
-        val clampedZoom = zoom.coerceIn(1f, 3f)
-        val clampedPanX = panX.coerceIn(-1f, 1f)
-        val clampedPanY = panY.coerceIn(-1f, 1f)
+        val clean = cropRect.sanitized()
+        val left = (clean.left * w).roundToInt().coerceIn(0, (w - 1).coerceAtLeast(0))
+        val top = (clean.top * h).roundToInt().coerceIn(0, (h - 1).coerceAtLeast(0))
+        val right = (clean.right * w).roundToInt().coerceIn(left + 1, w)
+        val bottom = (clean.bottom * h).roundToInt().coerceIn(top + 1, h)
+        return CropRectSpec(
+            left = left,
+            top = top,
+            width = (right - left).coerceAtLeast(1),
+            height = (bottom - top).coerceAtLeast(1)
+        )
+    }
 
-        val baseRatio = w.toFloat() / h.toFloat()
-        val targetRatio = aspect.ratio ?: baseRatio
-
-        val baseCropW: Float
-        val baseCropH: Float
-        if (baseRatio > targetRatio) {
-            baseCropH = h.toFloat()
-            baseCropW = baseCropH * targetRatio
-        } else {
-            baseCropW = w.toFloat()
-            baseCropH = baseCropW / targetRatio
+    /**
+     * Produces a rotated & flipped bitmap matching [rotationDegrees], [flipHorizontal],
+     * and [flipVertical]. Returns [source] directly when no orientation transform is active.
+     */
+    fun createOrientedBitmap(
+        source: Bitmap,
+        rotationDegrees: Int,
+        flipHorizontal: Boolean,
+        flipVertical: Boolean
+    ): Bitmap {
+        val cleanRot = normalizeRotation(rotationDegrees)
+        if (cleanRot == 0 && !flipHorizontal && !flipVertical) return source
+        val srcW = source.width.coerceAtLeast(1)
+        val srcH = source.height.coerceAtLeast(1)
+        val matrix = Matrix().apply {
+            postTranslate(-srcW / 2f, -srcH / 2f)
+            if (cleanRot != 0) {
+                postRotate(cleanRot.toFloat())
+            }
+            if (flipHorizontal || flipVertical) {
+                postScale(
+                    if (flipHorizontal) -1f else 1f,
+                    if (flipVertical) -1f else 1f
+                )
+            }
         }
-
-        val cropW = (baseCropW / clampedZoom).roundToInt().coerceIn(1, w)
-        val cropH = (baseCropH / clampedZoom).roundToInt().coerceIn(1, h)
-
-        val maxOffsetX = ((w - cropW) / 2f).coerceAtLeast(0f)
-        val maxOffsetY = ((h - cropH) / 2f).coerceAtLeast(0f)
-
-        val centerX = w / 2f - clampedPanX * maxOffsetX
-        val centerY = h / 2f - clampedPanY * maxOffsetY
-
-        val left = (centerX - cropW / 2f).roundToInt().coerceIn(0, (w - cropW).coerceAtLeast(0))
-        val top = (centerY - cropH / 2f).roundToInt().coerceIn(0, (h - cropH).coerceAtLeast(0))
-
-        return CropRectSpec(left = left, top = top, width = cropW, height = cropH)
+        val (outW, outH) = computeOrientedDimensions(srcW, srcH, cleanRot)
+        matrix.postTranslate(outW / 2f, outH / 2f)
+        val rotated = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val c = Canvas(rotated)
+        c.drawBitmap(source, matrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        return rotated
     }
 
     /**
@@ -331,37 +414,18 @@ object PhotoEditorEngine {
         val srcH = source.height.coerceAtLeast(1)
 
         // 1. Apply rotation and flips into an oriented bitmap
-        val orientedBitmap: Bitmap = if (clean.rotationDegrees == 0 && !clean.flipHorizontal && !clean.flipVertical) {
-            source
-        } else {
-            val matrix = Matrix().apply {
-                postTranslate(-srcW / 2f, -srcH / 2f)
-                if (clean.rotationDegrees != 0) {
-                    postRotate(clean.rotationDegrees.toFloat())
-                }
-                if (clean.flipHorizontal || clean.flipVertical) {
-                    postScale(
-                        if (clean.flipHorizontal) -1f else 1f,
-                        if (clean.flipVertical) -1f else 1f
-                    )
-                }
-            }
-            val (outW, outH) = computeOrientedDimensions(srcW, srcH, clean.rotationDegrees)
-            matrix.postTranslate(outW / 2f, outH / 2f)
-            val rotated = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-            val c = Canvas(rotated)
-            c.drawBitmap(source, matrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-            rotated
-        }
+        val orientedBitmap = createOrientedBitmap(
+            source = source,
+            rotationDegrees = clean.rotationDegrees,
+            flipHorizontal = clean.flipHorizontal,
+            flipVertical = clean.flipVertical
+        )
 
-        // 2. Compute crop rect on oriented bitmap and clamp output resolution
+        // 2. Compute freeform crop rect on oriented bitmap and clamp output resolution
         val crop = computeCropRect(
             orientedW = orientedBitmap.width,
             orientedH = orientedBitmap.height,
-            aspect = clean.cropAspect,
-            zoom = clean.cropZoom,
-            panX = clean.cropPanX,
-            panY = clean.cropPanY
+            cropRect = clean.cropRect
         )
 
         val longest = max(crop.width, crop.height)
