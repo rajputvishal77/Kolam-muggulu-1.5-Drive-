@@ -21,6 +21,7 @@ import com.example.engine.SplatterShape
 import com.example.engine.StepDivisionMode
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemePalette
+import com.example.ui.theme.CustomUiThemeCodec
 import com.example.ui.theme.DrawingPaletteMode
 import com.example.ui.theme.StudioKolamPlatters
 import org.json.JSONArray
@@ -753,6 +754,8 @@ object DriveBackupCodec {
         put("transparentThemeEnabled", settings.transparentThemeEnabled)
         put("themeMode", settings.themeMode.name)
         put("themePalette", settings.themePalette.name)
+        put("activeCustomThemeId", settings.activeCustomThemeId.orEmpty())
+        put("customThemesJson", CustomUiThemeCodec.encodeList(settings.customThemes))
         put("materialYouEnabled", settings.materialYouEnabled)
         put("smoothMotionEnabled", settings.smoothMotionEnabled)
         put("compactModeEnabled", settings.compactModeEnabled)
@@ -794,6 +797,9 @@ object DriveBackupCodec {
     fun decodeSettings(obj: JSONObject): AppSettings {
         val defaults = AppSettings()
         val resolvedThemeMode = AppThemeMode.fromStorageKey(obj.optString("themeMode", defaults.themeMode.name))
+        val parsedCustomThemes = CustomUiThemeCodec.decodeList(obj.optString("customThemesJson", ""))
+        val resolvedCustomId = obj.optString("activeCustomThemeId", "")
+            .takeIf { id -> id.isNotBlank() && parsedCustomThemes.any { it.id == id } }
         return AppSettings(
             homeQuickToggleEnabled = obj.optBoolean("homeQuickToggleEnabled", defaults.homeQuickToggleEnabled),
             homeStartTab = HomeStartTab.fromStorageKey(obj.optString("homeStartTab", defaults.homeStartTab.name)),
@@ -818,6 +824,8 @@ object DriveBackupCodec {
             isDarkMode = resolvedThemeMode.isDarkFamily,
             themeMode = resolvedThemeMode,
             themePalette = AppThemePalette.fromStorageKey(obj.optString("themePalette", defaults.themePalette.name)),
+            activeCustomThemeId = resolvedCustomId,
+            customThemes = parsedCustomThemes,
             materialYouEnabled = obj.optBoolean("materialYouEnabled", defaults.materialYouEnabled),
             smoothMotionEnabled = obj.optBoolean("smoothMotionEnabled", defaults.smoothMotionEnabled),
             compactModeEnabled = obj.optBoolean("compactModeEnabled", defaults.compactModeEnabled),

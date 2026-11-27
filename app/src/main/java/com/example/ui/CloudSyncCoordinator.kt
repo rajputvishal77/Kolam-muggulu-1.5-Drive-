@@ -76,7 +76,7 @@ class CloudSyncCoordinator(
     private val _uiState = MutableStateFlow(CloudSyncUiState())
     val uiState: StateFlow<CloudSyncUiState> = _uiState.asStateFlow()
 
-    private val driveRepository = CloudBackupRepository()
+    private val driveRepository: CloudBackupRepository by lazy { CloudBackupRepository() }
 
     // Short-lived OAuth access token kept strictly in memory (never written to disk or logs).
     @Volatile
@@ -177,6 +177,8 @@ class CloudSyncCoordinator(
         silentSignInAttempted = true
 
         scope.launch(Dispatchers.IO) {
+            // Let initial UI frames, local DB restore, and Explore thumbnails finish first.
+            delay(2500L)
             val savedMeta = localRepository.getDriveSessionMetadataOnce()
             when (resolveConnectionMode(savedMeta)) {
                 DriveConnectionMode.LINKED_FILE -> {

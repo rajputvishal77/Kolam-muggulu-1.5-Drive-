@@ -115,16 +115,21 @@ fun ShareExportSheet(
         if (targetUri == null) return@rememberLauncherForActivityResult
         busy = true
         scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                val svg = KolamSvgExporter.generateSvg(
-                    design = design,
-                    settings = settings,
-                    includeDots = includeDots,
-                    backgroundStyle = svgStyle
-                )
-                KolamSvgExporter.writeSvgToDocumentUri(context, targetUri, svg)
+            val ok = try {
+                withContext(Dispatchers.IO) {
+                    val svg = KolamSvgExporter.generateSvg(
+                        design = design,
+                        settings = settings,
+                        includeDots = includeDots,
+                        backgroundStyle = svgStyle
+                    )
+                    KolamSvgExporter.writeSvgToDocumentUri(context, targetUri, svg)
+                }
+            } catch (_: Throwable) {
+                false
+            } finally {
+                busy = false
             }
-            busy = false
             viewModel.emitMessage(
                 if (ok) "Saved scalable SVG file" else "Could not save SVG file"
             )
@@ -485,16 +490,21 @@ fun ShareExportSheet(
                             onClick = {
                                 busy = true
                                 scope.launch {
-                                    val saved = withContext(Dispatchers.IO) {
-                                        val svg = KolamSvgExporter.generateSvg(
-                                            design = design,
-                                            settings = settings,
-                                            includeDots = includeDots,
-                                            backgroundStyle = svgStyle
-                                        )
-                                        KolamSvgExporter.saveSvgToDownloads(context, svg, design.name)
+                                    val saved = try {
+                                        withContext(Dispatchers.IO) {
+                                            val svg = KolamSvgExporter.generateSvg(
+                                                design = design,
+                                                settings = settings,
+                                                includeDots = includeDots,
+                                                backgroundStyle = svgStyle
+                                            )
+                                            KolamSvgExporter.saveSvgToDownloads(context, svg, design.name)
+                                        }
+                                    } catch (_: Throwable) {
+                                        null
+                                    } finally {
+                                        busy = false
                                     }
-                                    busy = false
                                     viewModel.emitMessage(
                                         if (saved != null) "Saved SVG to Downloads/Kolam Studio" else "Could not save SVG"
                                     )
@@ -534,21 +544,30 @@ fun ShareExportSheet(
                             onClick = {
                                 busy = true
                                 scope.launch {
-                                    val uri = withContext(Dispatchers.IO) {
-                                        val svg = KolamSvgExporter.generateSvg(
-                                            design = design,
-                                            settings = settings,
-                                            includeDots = includeDots,
-                                            backgroundStyle = svgStyle
-                                        )
-                                        KolamSvgExporter.writeSvgToCacheUri(
-                                            context = context,
-                                            svgContent = svg,
-                                            fileName = KolamSvgExporter.buildSuggestedFileName(design.name)
-                                        )
+                                    val uri = try {
+                                        withContext(Dispatchers.IO) {
+                                            val svg = KolamSvgExporter.generateSvg(
+                                                design = design,
+                                                settings = settings,
+                                                includeDots = includeDots,
+                                                backgroundStyle = svgStyle
+                                            )
+                                            KolamSvgExporter.writeSvgToCacheUri(
+                                                context = context,
+                                                svgContent = svg,
+                                                fileName = KolamSvgExporter.buildSuggestedFileName(design.name)
+                                            )
+                                        }
+                                    } catch (_: Throwable) {
+                                        null
+                                    } finally {
+                                        busy = false
                                     }
-                                    busy = false
-                                    KolamSvgExporter.shareSvg(context, uri, design.name, settings.resolvedShareWatermark)
+                                    if (uri != null) {
+                                        KolamSvgExporter.shareSvg(context, uri, design.name, settings.resolvedShareWatermark)
+                                    } else {
+                                        viewModel.emitMessage("Could not share SVG")
+                                    }
                                 }
                             },
                             shapes = ButtonDefaults.shapes(),
@@ -591,18 +610,29 @@ fun ShareExportSheet(
                         onClick = {
                             busy = true
                             scope.launch {
-                                val uri = withContext(Dispatchers.IO) {
-                                    val bmp = KolamRendererBitmap.renderBrandedPng(design, settings, 1600, includeDots)
-                                    val outUri = KolamRendererBitmap.writeBitmapToCacheUri(
-                                        context,
-                                        bmp,
-                                        "kolam_${System.currentTimeMillis()}.png"
-                                    )
-                                    bmp.recycle()
-                                    outUri
+                                val uri = try {
+                                    withContext(Dispatchers.IO) {
+                                        val bmp = KolamRendererBitmap.renderBrandedPng(design, settings, 1600, includeDots)
+                                        try {
+                                            KolamRendererBitmap.writeBitmapToCacheUri(
+                                                context,
+                                                bmp,
+                                                "kolam_${System.currentTimeMillis()}.png"
+                                            )
+                                        } finally {
+                                            bmp.recycle()
+                                        }
+                                    }
+                                } catch (_: Throwable) {
+                                    null
+                                } finally {
+                                    busy = false
                                 }
-                                busy = false
-                                KolamRendererBitmap.sharePngUri(context, uri, design, settings.resolvedShareWatermark)
+                                if (uri != null) {
+                                    KolamRendererBitmap.sharePngUri(context, uri, design, settings.resolvedShareWatermark)
+                                } else {
+                                    viewModel.emitMessage("Could not render PNG to share")
+                                }
                             }
                         },
                         shapes = ButtonDefaults.shapes(),
@@ -621,13 +651,20 @@ fun ShareExportSheet(
                         onClick = {
                             busy = true
                             scope.launch {
-                                val saved = withContext(Dispatchers.IO) {
-                                    val bmp = KolamRendererBitmap.renderBrandedPng(design, settings, 1600, includeDots)
-                                    val uri = KolamRendererBitmap.saveBitmapToPhotos(context, bmp, design.name)
-                                    bmp.recycle()
-                                    uri
+                                val saved = try {
+                                    withContext(Dispatchers.IO) {
+                                        val bmp = KolamRendererBitmap.renderBrandedPng(design, settings, 1600, includeDots)
+                                        try {
+                                            KolamRendererBitmap.saveBitmapToPhotos(context, bmp, design.name)
+                                        } finally {
+                                            bmp.recycle()
+                                        }
+                                    }
+                                } catch (_: Throwable) {
+                                    null
+                                } finally {
+                                    busy = false
                                 }
-                                busy = false
                                 viewModel.emitMessage(if (saved != null) "Saved 1600×1600 PNG to Photos" else "Save failed")
                             }
                         },
@@ -648,18 +685,25 @@ fun ShareExportSheet(
                         onClick = {
                             busy = true
                             scope.launch {
-                                val clipUri = withContext(Dispatchers.IO) {
-                                    val bmp = KolamRendererBitmap.renderBrandedPng(design, settings, 1600, includeDots)
-                                    val uri = KolamRendererBitmap.prepareClipboardImageUri(context, bmp, design.name)
-                                    bmp.recycle()
-                                    uri
+                                val copied = try {
+                                    val clipUri = withContext(Dispatchers.IO) {
+                                        val bmp = KolamRendererBitmap.renderBrandedPng(design, settings, 1600, includeDots)
+                                        try {
+                                            KolamRendererBitmap.prepareClipboardImageUri(context, bmp, design.name)
+                                        } finally {
+                                            bmp.recycle()
+                                        }
+                                    }
+                                    clipUri != null && KolamRendererBitmap.setClipboardImageUri(
+                                        context,
+                                        clipUri,
+                                        design.name
+                                    )
+                                } catch (_: Throwable) {
+                                    false
+                                } finally {
+                                    busy = false
                                 }
-                                val copied = clipUri != null && KolamRendererBitmap.setClipboardImageUri(
-                                    context,
-                                    clipUri,
-                                    design.name
-                                )
-                                busy = false
                                 viewModel.emitMessage(
                                     if (copied) "Copied PNG image to clipboard" else "Could not copy image"
                                 )
@@ -956,22 +1000,31 @@ fun PdfExportSheet(
                             busy = true
                             scope.launch {
                                 val bookletList = savedDesigns.filter { it.id in selectedBookletIds }
-                                val uri = withContext(Dispatchers.Default) {
-                                    KolamPdfExporter.generatePdfToCacheUri(
-                                        context = context,
-                                        activeDesign = design,
-                                        selectedBookletDesigns = bookletList,
-                                        mode = mode,
-                                        totalSteps = totalSteps,
-                                        stepsPerPage = stepsPerPage,
-                                        includeDots = includeDots,
-                                        dotShape = settings.dotShape,
-                                        watermarkName = settings.resolvedShareWatermark,
-                                        watermarkEnabled = settings.watermarkEnabled
-                                    )
+                                val uri = try {
+                                    withContext(Dispatchers.IO) {
+                                        KolamPdfExporter.generatePdfToCacheUri(
+                                            context = context,
+                                            activeDesign = design,
+                                            selectedBookletDesigns = bookletList,
+                                            mode = mode,
+                                            totalSteps = totalSteps,
+                                            stepsPerPage = stepsPerPage,
+                                            includeDots = includeDots,
+                                            dotShape = settings.dotShape,
+                                            watermarkName = settings.resolvedShareWatermark,
+                                            watermarkEnabled = settings.watermarkEnabled
+                                        )
+                                    }
+                                } catch (_: Throwable) {
+                                    null
+                                } finally {
+                                    busy = false
                                 }
-                                busy = false
-                                KolamPdfExporter.sharePdf(context, uri, design.name, settings.resolvedShareWatermark)
+                                if (uri != null) {
+                                    KolamPdfExporter.sharePdf(context, uri, design.name, settings.resolvedShareWatermark)
+                                } else {
+                                    viewModel.emitMessage("Could not generate PDF to share")
+                                }
                             }
                         },
                         shapes = ButtonDefaults.shapes(),
@@ -991,22 +1044,27 @@ fun PdfExportSheet(
                             busy = true
                             scope.launch {
                                 val bookletList = savedDesigns.filter { it.id in selectedBookletIds }
-                                val savedUri = withContext(Dispatchers.Default) {
-                                    val cacheUri = KolamPdfExporter.generatePdfToCacheUri(
-                                        context = context,
-                                        activeDesign = design,
-                                        selectedBookletDesigns = bookletList,
-                                        mode = mode,
-                                        totalSteps = totalSteps,
-                                        stepsPerPage = stepsPerPage,
-                                        includeDots = includeDots,
-                                        dotShape = settings.dotShape,
-                                        watermarkName = settings.resolvedShareWatermark,
-                                        watermarkEnabled = settings.watermarkEnabled
-                                    )
-                                    KolamPdfExporter.savePdfToDownloads(context, cacheUri, design.name)
+                                val savedUri = try {
+                                    withContext(Dispatchers.IO) {
+                                        val cacheUri = KolamPdfExporter.generatePdfToCacheUri(
+                                            context = context,
+                                            activeDesign = design,
+                                            selectedBookletDesigns = bookletList,
+                                            mode = mode,
+                                            totalSteps = totalSteps,
+                                            stepsPerPage = stepsPerPage,
+                                            includeDots = includeDots,
+                                            dotShape = settings.dotShape,
+                                            watermarkName = settings.resolvedShareWatermark,
+                                            watermarkEnabled = settings.watermarkEnabled
+                                        )
+                                        KolamPdfExporter.savePdfToDownloads(context, cacheUri, design.name)
+                                    }
+                                } catch (_: Throwable) {
+                                    null
+                                } finally {
+                                    busy = false
                                 }
-                                busy = false
                                 viewModel.emitMessage(
                                     if (savedUri != null) "Saved A4 PDF to Downloads/Kolam Studio" else "Could not save PDF"
                                 )

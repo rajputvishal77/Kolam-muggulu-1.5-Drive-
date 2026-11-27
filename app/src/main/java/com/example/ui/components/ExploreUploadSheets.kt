@@ -106,6 +106,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.AppSettings
 import com.example.data.ExploreBatchImportPreview
 import com.example.data.ExploreImportPreview
+import com.example.data.ExploreThumbnailCache
 import com.example.data.ExploreUploadStore
 import com.example.engine.DotShape
 import com.example.engine.ExploreCategory
@@ -141,16 +142,24 @@ fun ExploreDesignThumbnail(
     overrideBrushColor: Color? = null,
     contentScale: ContentScale = ContentScale.Fit
 ) {
-    val fileStamp = localImagePath?.let { runCatching { File(it).lastModified() }.getOrDefault(0L) } ?: 0L
+    val cachedBitmap = remember(localImagePath) {
+        ExploreThumbnailCache.getCachedBitmap(localImagePath, maxDimPx = 720)
+    }
     val decodedImage by produceState<ImageBitmap?>(
-        initialValue = null,
-        key1 = localImagePath,
-        key2 = fileStamp
+        initialValue = cachedBitmap,
+        key1 = localImagePath
     ) {
-        value = localImagePath?.let { path ->
-            withContext(Dispatchers.IO) {
-                ExploreUploadStore.decodeSampledBitmapFromFile(path, maxDimPx = 720)?.asImageBitmap()
-            }
+        if (localImagePath == null) {
+            value = null
+            return@produceState
+        }
+        val fromCache = ExploreThumbnailCache.getCachedBitmap(localImagePath, maxDimPx = 720)
+        if (fromCache != null) {
+            value = fromCache
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) {
+            ExploreThumbnailCache.loadBitmap(localImagePath, maxDimPx = 720)
         }
     }
 
@@ -161,6 +170,13 @@ fun ExploreDesignThumbnail(
             contentDescription = title,
             contentScale = contentScale,
             modifier = modifier.fillMaxSize()
+        )
+    } else if (!localImagePath.isNullOrBlank()) {
+        // Subtle placeholder while local photo decodes on first load (avoids synthetic vector flash).
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         )
     } else {
         KolamMiniPreviewCanvas(
@@ -1465,16 +1481,28 @@ private fun ExploreSwipeablePhotoPage(
     val latestOnUpdate by rememberUpdatedState(onUpdateTransform)
     val latestOnSingleTap by rememberUpdatedState(onSingleTap)
 
-    val fileStamp = entry.localImagePath?.let { runCatching { File(it).lastModified() }.getOrDefault(0L) } ?: 0L
+    val previewBitmap = remember(entry.localImagePath) {
+        ExploreThumbnailCache.getCachedBitmap(entry.localImagePath, maxDimPx = 2048)
+            ?: ExploreThumbnailCache.getCachedBitmap(entry.localImagePath, maxDimPx = 720)
+    }
     val highResBitmap by produceState<ImageBitmap?>(
-        initialValue = null,
-        key1 = entry.localImagePath,
-        key2 = fileStamp
+        initialValue = previewBitmap,
+        key1 = entry.localImagePath
     ) {
-        value = entry.localImagePath?.let { path ->
-            withContext(Dispatchers.IO) {
-                ExploreUploadStore.decodeSampledBitmapFromFile(path, maxDimPx = 2048)?.asImageBitmap()
-            }
+        val path = entry.localImagePath ?: run {
+            value = null
+            return@produceState
+        }
+        val existingHigh = ExploreThumbnailCache.getCachedBitmap(path, maxDimPx = 2048)
+        if (existingHigh != null) {
+            value = existingHigh
+            return@produceState
+        }
+        val decoded = withContext(Dispatchers.IO) {
+            ExploreThumbnailCache.loadBitmap(path, maxDimPx = 2048)
+        }
+        if (decoded != null) {
+            value = decoded
         }
     }
 

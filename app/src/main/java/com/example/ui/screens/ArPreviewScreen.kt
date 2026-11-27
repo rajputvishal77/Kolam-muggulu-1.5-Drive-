@@ -24,6 +24,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -103,6 +104,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -1690,6 +1692,7 @@ fun ArInstanceLayerStrip(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ArFloorHeightControl(
     floorHeightOffsetMeters: Float,
@@ -1713,6 +1716,19 @@ fun ArFloorHeightControl(
         String.format(Locale.US, "%s%.2f m", sign, clampedMeters)
     }
 
+    val startInteractionSource = remember { MutableInteractionSource() }
+    val endInteractionSource = remember { MutableInteractionSource() }
+    val activeRange = remember(clampedMeters) {
+        if (clampedMeters >= 0f) 0f..clampedMeters else clampedMeters..0f
+    }
+    val sliderColors = SliderDefaults.colors(
+        thumbColor = colorScheme.primary,
+        activeTrackColor = colorScheme.primary,
+        inactiveTrackColor = colorScheme.surfaceContainerHighest,
+        activeTickColor = colorScheme.onPrimary.copy(alpha = 0.65f),
+        inactiveTickColor = colorScheme.outline.copy(alpha = 0.45f)
+    )
+
     Surface(
         color = colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
         contentColor = colorScheme.onSurface,
@@ -1723,13 +1739,13 @@ fun ArFloorHeightControl(
         ),
         tonalElevation = 4.dp,
         modifier = modifier
-            .width(74.dp)
+            .width(76.dp)
             .alpha(if (enabled) 1f else 0.55f)
             .testTag("ar_floor_height_control")
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
         ) {
             Icon(
@@ -1779,6 +1795,7 @@ fun ArFloorHeightControl(
             FilledTonalIconButton(
                 onClick = { onNudgeHeight(0.01f) },
                 enabled = enabled && clampedMeters < 0.50f,
+                shapes = IconButtonDefaults.shapes(),
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                     containerColor = colorScheme.secondaryContainer,
                     contentColor = colorScheme.onSecondaryContainer
@@ -1795,22 +1812,71 @@ fun ArFloorHeightControl(
                 )
             }
 
+            // Vertical RangeSlider with simple CustomComponents (custom start/end thumbs + custom track)
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .width(48.dp)
-                    .height(142.dp)
+                    .width(52.dp)
+                    .height(182.dp)
             ) {
-                Slider(
-                    value = clampedMeters,
-                    enabled = enabled,
-                    onValueChange = onHeightChange,
+                RangeSlider(
+                    value = activeRange,
+                    onValueChange = { nextRange ->
+                        val nextMeters = when {
+                            clampedMeters >= 0f && nextRange.start < -0.002f -> nextRange.start
+                            clampedMeters < 0f && nextRange.endInclusive > 0.002f -> nextRange.endInclusive
+                            clampedMeters >= 0f -> nextRange.endInclusive
+                            else -> nextRange.start
+                        }
+                        onHeightChange(nextMeters.coerceIn(-0.50f, 0.50f))
+                    },
                     valueRange = -0.50f..0.50f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = colorScheme.primary,
-                        activeTrackColor = colorScheme.primary,
-                        inactiveTrackColor = colorScheme.surfaceContainerHighest
-                    ),
+                    enabled = enabled,
+                    startInteractionSource = startInteractionSource,
+                    endInteractionSource = endInteractionSource,
+                    colors = sliderColors,
+                    startThumb = {
+                        if (clampedMeters < -0.004f) {
+                            ArFloorElevationThumb(
+                                enabled = enabled,
+                                active = true,
+                                isAnchor = false
+                            )
+                        } else if (clampedMeters > 0.004f) {
+                            ArFloorElevationThumb(
+                                enabled = enabled,
+                                active = false,
+                                isAnchor = true
+                            )
+                        } else {
+                            // Centered at 0 cm: keep start thumb minimal so end thumb renders cleanly alone
+                            Box(modifier = Modifier.size(4.dp))
+                        }
+                    },
+                    endThumb = {
+                        if (clampedMeters < -0.004f) {
+                            ArFloorElevationThumb(
+                                enabled = enabled,
+                                active = false,
+                                isAnchor = true
+                            )
+                        } else {
+                            ArFloorElevationThumb(
+                                enabled = enabled,
+                                active = isNonZero,
+                                isAnchor = false
+                            )
+                        }
+                    },
+                    track = { rangeSliderState ->
+                        SliderDefaults.Track(
+                            rangeSliderState = rangeSliderState,
+                            enabled = enabled,
+                            colors = sliderColors,
+                            drawStopIndicator = null,
+                            modifier = Modifier.height(10.dp)
+                        )
+                    },
                     modifier = Modifier
                         .graphicsLayer {
                             rotationZ = 270f
@@ -1829,8 +1895,8 @@ fun ArFloorHeightControl(
                                 placeable.place(-placeable.width, 0)
                             }
                         }
-                        .width(138.dp)
-                        .height(44.dp)
+                        .width(178.dp)
+                        .height(48.dp)
                         .testTag("ar_floor_height_slider")
                 )
             }
@@ -1838,6 +1904,7 @@ fun ArFloorHeightControl(
             FilledTonalIconButton(
                 onClick = { onNudgeHeight(-0.01f) },
                 enabled = enabled && clampedMeters > -0.50f,
+                shapes = IconButtonDefaults.shapes(),
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                     containerColor = colorScheme.secondaryContainer,
                     contentColor = colorScheme.onSecondaryContainer
@@ -1854,11 +1921,10 @@ fun ArFloorHeightControl(
                 )
             }
 
-            HorizontalDivider(color = colorScheme.outlineVariant, thickness = 1.dp)
-
             FilledTonalIconButton(
                 onClick = onResetHeight,
                 enabled = enabled && isNonZero,
+                shapes = IconButtonDefaults.shapes(),
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                     containerColor = colorScheme.surfaceContainer,
                     contentColor = colorScheme.primary
@@ -1881,6 +1947,56 @@ fun ArFloorHeightControl(
                         maxLines = 1
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArFloorElevationThumb(
+    enabled: Boolean,
+    active: Boolean,
+    isAnchor: Boolean
+) {
+    val scheme = MaterialTheme.colorScheme
+    if (isAnchor) {
+        // Simple crisp baseline marker at 0.0 cm floor reference
+        Surface(
+            color = if (enabled) scheme.secondary else scheme.outlineVariant,
+            shape = CircleShape,
+            border = BorderStroke(1.5.dp, scheme.surfaceContainerHigh),
+            modifier = Modifier
+                .width(6.dp)
+                .height(22.dp)
+        ) {}
+    } else {
+        // Simple expressive pill thumb for active floor elevation handle
+        Surface(
+            color = when {
+                !enabled -> scheme.outlineVariant
+                active -> scheme.primary
+                else -> scheme.secondaryContainer
+            },
+            contentColor = when {
+                !enabled -> scheme.onSurfaceVariant
+                active -> scheme.onPrimary
+                else -> scheme.onSecondaryContainer
+            },
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.5.dp, scheme.surfaceContainerHigh),
+            shadowElevation = if (enabled) 2.dp else 0.dp,
+            modifier = Modifier
+                .width(16.dp)
+                .height(32.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Height,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(12.dp)
+                        .graphicsLayer { rotationZ = 90f }
+                )
             }
         }
     }
@@ -2273,10 +2389,11 @@ private fun ArLayerChip(
         animationSpec = motionScheme.fastEffectsSpec(),
         label = "ar_layer_fg"
     )
+    val safeCorner = cornerDp.coerceAtLeast(0.dp)
     Surface(
         color = chipBg,
         contentColor = chipFg,
-        shape = RoundedCornerShape(cornerDp),
+        shape = RoundedCornerShape(safeCorner),
         border = BorderStroke(
             width = if (selected) 1.4.dp else 0.7.dp,
             color = if (selected) colorScheme.primary else colorScheme.outlineVariant.copy(alpha = 0.6f)
@@ -2284,7 +2401,7 @@ private fun ArLayerChip(
         modifier = Modifier
             .heightIn(min = 48.dp)
             .m3SpringPress()
-            .clip(RoundedCornerShape(cornerDp))
+            .clip(RoundedCornerShape(safeCorner))
             .clickable(onClick = onSelect)
             .testTag(testTag)
     ) {
@@ -2378,10 +2495,11 @@ private fun ArDockTogglePill(
         animationSpec = motionScheme.fastEffectsSpec(),
         label = "ar_dock_pill_fg"
     )
+    val safeCorner = cornerRadius.coerceAtLeast(0.dp)
     Surface(
         color = bg,
         contentColor = fg,
-        shape = RoundedCornerShape(cornerRadius),
+        shape = RoundedCornerShape(safeCorner),
         border = BorderStroke(
             width = if (selected) 1.2.dp else 0.9.dp,
             color = if (selected) colorScheme.primary.copy(alpha = 0.65f) else colorScheme.outlineVariant.copy(alpha = 0.6f)

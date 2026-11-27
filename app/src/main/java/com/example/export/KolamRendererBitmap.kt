@@ -583,28 +583,49 @@ object KolamRendererBitmap {
         val cleanName = title.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "Kolam" }
         val fileName = "${cleanName}_${System.currentTimeMillis()}.png"
         val resolver = context.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Kolam Studio")
-                put(MediaStore.Images.Media.IS_PENDING, 1)
+
+        fun tryInsertAndWrite(relativePath: String?): Uri? {
+            var insertedUri: Uri? = null
+            return try {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        if (relativePath != null) {
+                            put(MediaStore.Images.Media.RELATIVE_PATH, relativePath)
+                        }
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                }
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+                insertedUri = uri
+                val written = resolver.openOutputStream(uri)?.use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                } ?: false
+                if (!written) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    return null
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val finalizeValues = ContentValues().apply {
+                        put(MediaStore.Images.Media.IS_PENDING, 0)
+                    }
+                    runCatching { resolver.update(uri, finalizeValues, null, null) }
+                }
+                uri
+            } catch (_: Throwable) {
+                insertedUri?.let { runCatching { resolver.delete(it, null, null) } }
+                null
             }
         }
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
-        val written = resolver.openOutputStream(uri)?.use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-        } ?: false
-        if (!written) {
-            runCatching { resolver.delete(uri, null, null) }
-            return null
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            values.clear()
-            values.put(MediaStore.Images.Media.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-        }
-        return uri
+
+        val primaryPath = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            "${Environment.DIRECTORY_PICTURES}/Kolam Studio"
+        } else null
+        return tryInsertAndWrite(primaryPath)
+            ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                tryInsertAndWrite(Environment.DIRECTORY_PICTURES)
+            } else null
     }
 
     /**
@@ -685,8 +706,11 @@ object KolamRendererBitmap {
         }
         val chooser = Intent.createChooser(intent, "Share Kolam Art").apply {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (context !is android.app.Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         }
-        context.startActivity(chooser)
+        runCatching { context.startActivity(chooser) }
     }
 
     fun sharePng(
@@ -705,6 +729,11 @@ object KolamRendererBitmap {
             putExtra(Intent.EXTRA_SUBJECT, subject)
             putExtra(Intent.EXTRA_TEXT, body)
         }
-        context.startActivity(Intent.createChooser(intent, subject))
+        val chooser = Intent.createChooser(intent, subject).apply {
+            if (context !is android.app.Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        runCatching { context.startActivity(chooser) }
     }
 }

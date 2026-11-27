@@ -22,6 +22,8 @@ import com.example.engine.SplatterStyleConfig
 import com.example.engine.StepDivisionMode
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemePalette
+import com.example.ui.theme.CustomUiTheme
+import com.example.ui.theme.CustomUiThemeCodec
 import com.example.ui.theme.DrawingPaletteMode
 import com.example.ui.theme.StudioKolamPlatters
 import com.example.ui.theme.findKolamPlatter
@@ -73,10 +75,12 @@ data class AppSettings(
     val hapticFeedbackEnabled: Boolean = true,
     val transparentThemeEnabled: Boolean = false,
 
-    // Orion Material 3 Expressive Theme (System, Light, Dark, Dusk, OLED + Theme Platter + Material You)
+    // Orion Material 3 Expressive Theme (System, Light, Dark, Dusk, OLED + Theme Platter + Custom Themes + Material You)
     val isDarkMode: Boolean = false,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val themePalette: AppThemePalette = AppThemePalette.ORION_INDIGO,
+    val activeCustomThemeId: String? = null,
+    val customThemes: List<CustomUiTheme> = emptyList(),
     val materialYouEnabled: Boolean = true,
     val smoothMotionEnabled: Boolean = true,
     val compactModeEnabled: Boolean = false,
@@ -130,6 +134,11 @@ data class AppSettings(
         const val DEFAULT_SHARE_WATERMARK = "KOLAM STUDIO"
         const val MAX_WATERMARK_LENGTH = 28
     }
+
+    val activeCustomTheme: CustomUiTheme?
+        get() = activeCustomThemeId
+            ?.takeIf { it.isNotBlank() }
+            ?.let { targetId -> customThemes.firstOrNull { it.id == targetId } }
 
     val resolvedShareWatermark: String
         get() = shareWatermarkName
@@ -188,7 +197,63 @@ data class DriveSessionMetadata(
 )
 
 class SettingsPreferences(context: Context) {
-    private val dataStore = context.applicationContext.kolamDataStore
+    private val appContext = context.applicationContext
+    private val dataStore = appContext.kolamDataStore
+
+    companion object {
+        private const val STARTUP_CACHE_NAME = "kolam_startup_cache"
+        private const val CACHE_HOME_START_TAB = "home_start_tab"
+        private const val CACHE_HOME_QUICK_TOGGLE = "home_quick_toggle_enabled"
+        private const val CACHE_THEME_MODE = "theme_mode"
+        private const val CACHE_THEME_PALETTE = "theme_palette"
+        private const val CACHE_ACTIVE_CUSTOM_THEME_ID = "active_custom_theme_id"
+        private const val CACHE_CUSTOM_THEMES_JSON = "custom_themes_json"
+        private const val CACHE_MATERIAL_YOU = "material_you_enabled"
+        private const val CACHE_TRANSPARENT_THEME = "transparent_theme"
+        private const val CACHE_SMOOTH_MOTION = "smooth_motion_enabled"
+        private const val CACHE_ENABLE_3D = "enable_3d_features"
+
+        /**
+         * Reads a tiny synchronous snapshot of startup-visible settings so Frame 1 opens directly
+         * on the user's saved Home Start Tab and theme without a Learn → Explore flash.
+         */
+        fun readStartupSnapshot(context: Context): AppSettings {
+            val sp = context.applicationContext.getSharedPreferences(STARTUP_CACHE_NAME, Context.MODE_PRIVATE)
+            val themeMode = AppThemeMode.fromStorageKey(sp.getString(CACHE_THEME_MODE, null))
+            val customThemes = CustomUiThemeCodec.decodeList(sp.getString(CACHE_CUSTOM_THEMES_JSON, null))
+            val activeCustomId = sp.getString(CACHE_ACTIVE_CUSTOM_THEME_ID, null)
+                ?.takeIf { id -> id.isNotBlank() && customThemes.any { it.id == id } }
+            return AppSettings(
+                homeQuickToggleEnabled = sp.getBoolean(CACHE_HOME_QUICK_TOGGLE, true),
+                homeStartTab = HomeStartTab.fromStorageKey(sp.getString(CACHE_HOME_START_TAB, null)),
+                isDarkMode = themeMode.isDarkFamily,
+                themeMode = themeMode,
+                themePalette = AppThemePalette.fromStorageKey(sp.getString(CACHE_THEME_PALETTE, null)),
+                activeCustomThemeId = activeCustomId,
+                customThemes = customThemes,
+                materialYouEnabled = sp.getBoolean(CACHE_MATERIAL_YOU, true),
+                transparentThemeEnabled = sp.getBoolean(CACHE_TRANSPARENT_THEME, false),
+                smoothMotionEnabled = sp.getBoolean(CACHE_SMOOTH_MOTION, true),
+                enable3dFeatures = sp.getBoolean(CACHE_ENABLE_3D, true)
+            )
+        }
+
+        fun writeStartupSnapshot(context: Context, settings: AppSettings) {
+            val sp = context.applicationContext.getSharedPreferences(STARTUP_CACHE_NAME, Context.MODE_PRIVATE)
+            sp.edit()
+                .putString(CACHE_HOME_START_TAB, settings.homeStartTab.name)
+                .putBoolean(CACHE_HOME_QUICK_TOGGLE, settings.homeQuickToggleEnabled)
+                .putString(CACHE_THEME_MODE, settings.themeMode.name)
+                .putString(CACHE_THEME_PALETTE, settings.themePalette.name)
+                .putString(CACHE_ACTIVE_CUSTOM_THEME_ID, settings.activeCustomThemeId.orEmpty())
+                .putString(CACHE_CUSTOM_THEMES_JSON, CustomUiThemeCodec.encodeList(settings.customThemes))
+                .putBoolean(CACHE_MATERIAL_YOU, settings.materialYouEnabled)
+                .putBoolean(CACHE_TRANSPARENT_THEME, settings.transparentThemeEnabled)
+                .putBoolean(CACHE_SMOOTH_MOTION, settings.smoothMotionEnabled)
+                .putBoolean(CACHE_ENABLE_3D, settings.enable3dFeatures)
+                .apply()
+        }
+    }
 
     private object Keys {
         val HOME_QUICK_TOGGLE_ENABLED = booleanPreferencesKey("home_quick_toggle_enabled")
@@ -215,6 +280,8 @@ class SettingsPreferences(context: Context) {
         val IS_DARK_MODE = booleanPreferencesKey("is_dark_mode")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val THEME_PALETTE = stringPreferencesKey("theme_palette")
+        val ACTIVE_CUSTOM_THEME_ID = stringPreferencesKey("active_custom_theme_id")
+        val CUSTOM_THEMES_JSON = stringPreferencesKey("custom_themes_json")
         val MATERIAL_YOU = booleanPreferencesKey("material_you_enabled")
         val SMOOTH_MOTION = booleanPreferencesKey("smooth_motion_enabled")
         val COMPACT_MODE = booleanPreferencesKey("compact_mode_enabled")
@@ -270,6 +337,9 @@ class SettingsPreferences(context: Context) {
 
     private fun readSettings(prefs: Preferences): AppSettings {
         val resolvedThemeMode = AppThemeMode.fromStorageKey(prefs[Keys.THEME_MODE])
+        val parsedCustomThemes = CustomUiThemeCodec.decodeList(prefs[Keys.CUSTOM_THEMES_JSON])
+        val resolvedCustomId = prefs[Keys.ACTIVE_CUSTOM_THEME_ID]
+            ?.takeIf { id -> id.isNotBlank() && parsedCustomThemes.any { it.id == id } }
         return AppSettings(
             homeQuickToggleEnabled = prefs[Keys.HOME_QUICK_TOGGLE_ENABLED] ?: true,
             homeStartTab = HomeStartTab.fromStorageKey(prefs[Keys.HOME_START_TAB]),
@@ -296,6 +366,8 @@ class SettingsPreferences(context: Context) {
             isDarkMode = resolvedThemeMode.isDarkFamily,
             themeMode = resolvedThemeMode,
             themePalette = AppThemePalette.fromStorageKey(prefs[Keys.THEME_PALETTE]),
+            activeCustomThemeId = resolvedCustomId,
+            customThemes = parsedCustomThemes,
             materialYouEnabled = prefs[Keys.MATERIAL_YOU] ?: true,
             smoothMotionEnabled = prefs[Keys.SMOOTH_MOTION] ?: true,
             compactModeEnabled = prefs[Keys.COMPACT_MODE] ?: false,
@@ -391,6 +463,12 @@ class SettingsPreferences(context: Context) {
                 prefs[Keys.IS_DARK_MODE] = updated.themeMode.isDarkFamily
             }
             if (updated.themePalette != current.themePalette) prefs[Keys.THEME_PALETTE] = updated.themePalette.name
+            if (updated.activeCustomThemeId != current.activeCustomThemeId) {
+                prefs[Keys.ACTIVE_CUSTOM_THEME_ID] = updated.activeCustomThemeId.orEmpty()
+            }
+            if (updated.customThemes != current.customThemes) {
+                prefs[Keys.CUSTOM_THEMES_JSON] = CustomUiThemeCodec.encodeList(updated.customThemes)
+            }
             if (updated.materialYouEnabled != current.materialYouEnabled) prefs[Keys.MATERIAL_YOU] = updated.materialYouEnabled
             if (updated.smoothMotionEnabled != current.smoothMotionEnabled) prefs[Keys.SMOOTH_MOTION] = updated.smoothMotionEnabled
             if (updated.compactModeEnabled != current.compactModeEnabled) prefs[Keys.COMPACT_MODE] = updated.compactModeEnabled
@@ -426,6 +504,7 @@ class SettingsPreferences(context: Context) {
             if (updated.syncPaletteDotColor != current.syncPaletteDotColor) prefs[Keys.SYNC_PALETTE_DOT_COLOR] = updated.syncPaletteDotColor
             if (updated.watermarkEnabled != current.watermarkEnabled) prefs[Keys.WATERMARK_ENABLED] = updated.watermarkEnabled
             if (updated.shareWatermarkName != current.shareWatermarkName) prefs[Keys.SHARE_WATERMARK_NAME] = updated.shareWatermarkName
+            writeStartupSnapshot(appContext, updated)
         }
     }
 

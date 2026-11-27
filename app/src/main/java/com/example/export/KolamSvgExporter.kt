@@ -366,37 +366,54 @@ object KolamSvgExporter {
         }
         val chooser = Intent.createChooser(intent, "Share Kolam SVG").apply {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (context !is android.app.Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         }
-        context.startActivity(chooser)
+        runCatching { context.startActivity(chooser) }
     }
 
     fun saveSvgToDownloads(context: Context, svgContent: String, title: String): Uri? {
         val baseName = buildSuggestedFileName(title).removeSuffix(".svg")
         val fileName = "${baseName}_${System.currentTimeMillis()}.svg"
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            return writeSvgToCacheUri(context, svgContent, fileName)
+            return runCatching { writeSvgToCacheUri(context, svgContent, fileName) }.getOrNull()
         }
         val resolver = context.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-            put(MediaStore.Downloads.MIME_TYPE, "image/svg+xml")
-            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Kolam Studio")
-            put(MediaStore.Downloads.IS_PENDING, 1)
+
+        fun tryInsertAndWrite(relativePath: String): Uri? {
+            var insertedUri: Uri? = null
+            return try {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, "image/svg+xml")
+                    put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val destUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+                insertedUri = destUri
+                val written = resolver.openOutputStream(destUri)?.use { output ->
+                    output.write(svgContent.toByteArray(Charsets.UTF_8))
+                    output.flush()
+                    true
+                } ?: false
+                if (!written) {
+                    runCatching { resolver.delete(destUri, null, null) }
+                    return null
+                }
+                val finalizeValues = ContentValues().apply {
+                    put(MediaStore.Downloads.IS_PENDING, 0)
+                }
+                runCatching { resolver.update(destUri, finalizeValues, null, null) }
+                destUri
+            } catch (_: Throwable) {
+                insertedUri?.let { runCatching { resolver.delete(it, null, null) } }
+                null
+            }
         }
-        val destUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
-        return try {
-            resolver.openOutputStream(destUri)?.use { output ->
-                output.write(svgContent.toByteArray(Charsets.UTF_8))
-                output.flush()
-            } ?: return null
-            values.clear()
-            values.put(MediaStore.Downloads.IS_PENDING, 0)
-            resolver.update(destUri, values, null, null)
-            destUri
-        } catch (_: Exception) {
-            resolver.delete(destUri, null, null)
-            null
-        }
+
+        return tryInsertAndWrite("${Environment.DIRECTORY_DOWNLOADS}/Kolam Studio")
+            ?: tryInsertAndWrite(Environment.DIRECTORY_DOWNLOADS)
     }
 
     fun writeSvgToDocumentUri(context: Context, uri: Uri, svgContent: String): Boolean {

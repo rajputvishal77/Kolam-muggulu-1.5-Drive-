@@ -102,6 +102,7 @@ import com.example.ui.sheets.ExpressiveThemeModeBar
 import com.example.ui.sheets.ThemePlatterStrip
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemePalette
+import com.example.ui.theme.CustomUiTheme
 import com.example.ui.theme.DrawingPaletteMode
 import com.example.ui.theme.M3SectionHeader
 import com.example.ui.theme.NewPaletteStrokeColors
@@ -125,6 +126,8 @@ data class SettingsScreenUiState(
     val savedDesignCount: Int = 1,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val themePalette: AppThemePalette = AppThemePalette.ORION_INDIGO,
+    val activeCustomThemeId: String? = null,
+    val customThemes: List<CustomUiTheme> = emptyList(),
     val dynamicColorEnabled: Boolean = true,
     val drawingPaletteMode: DrawingPaletteMode = DrawingPaletteMode.NEW_PALETTE,
     val activeKolamPaletteName: String = "New Palette",
@@ -160,6 +163,9 @@ data class SettingsScreenCallbacks(
     val onSelectHomeStartTab: (HomeStartTab) -> Unit = {},
     val onSelectThemeMode: (AppThemeMode) -> Unit = {},
     val onSelectThemePalette: (AppThemePalette) -> Unit = {},
+    val onSelectCustomTheme: (String) -> Unit = {},
+    val onCreateCustomTheme: () -> Unit = {},
+    val onEditCustomTheme: (CustomUiTheme) -> Unit = {},
     val onToggleDynamicColor: (Boolean) -> Unit = {},
     val onOpenCourtyardGrid: () -> Unit = {},
     val onOpenLookAndFeel: () -> Unit = {},
@@ -493,12 +499,15 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    val activeCustomTheme = state.activeCustomThemeId?.let { id ->
+                        state.customThemes.firstOrNull { it.id == id }
+                    }
                     M3SectionHeader(
                         title = "Theme & Appearance",
-                        subtitle = if (state.dynamicColorEnabled && supportsDynamic) {
-                            "${state.themeMode.label} · Material You Dynamic"
-                        } else {
-                            "${state.themeMode.label} · ${state.themePalette.label}"
+                        subtitle = when {
+                            activeCustomTheme != null -> "${state.themeMode.label} · Custom: ${activeCustomTheme.cleanName}"
+                            state.dynamicColorEnabled && supportsDynamic -> "${state.themeMode.label} · Material You Dynamic"
+                            else -> "${state.themeMode.label} · ${state.themePalette.label}"
                         },
                         icon = Icons.Rounded.Contrast,
                         polygon = MaterialShapes.Flower,
@@ -565,8 +574,13 @@ fun SettingsScreen(
                                         ThemePlatterStrip(
                                             selectedPalette = state.themePalette,
                                             dynamicColorEnabled = state.dynamicColorEnabled && supportsDynamic,
+                                            customThemes = state.customThemes,
+                                            activeCustomThemeId = state.activeCustomThemeId,
                                             onSelectDynamic = { callbacks.onToggleDynamicColor(true) },
-                                            onSelectPalette = callbacks.onSelectThemePalette
+                                            onSelectPalette = callbacks.onSelectThemePalette,
+                                            onSelectCustomTheme = callbacks.onSelectCustomTheme,
+                                            onCreateCustomTheme = callbacks.onCreateCustomTheme,
+                                            onEditCustomTheme = callbacks.onEditCustomTheme
                                         )
                                     }
                                 }

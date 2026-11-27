@@ -241,6 +241,7 @@ fun PhotoEditorDialog(
             )
         )
     }
+    var watermarkOverridden by remember(defaultWatermark) { mutableStateOf(false) }
     var activeTool by remember { mutableStateOf(PhotoEditorTool.ADJUST) }
     var compareOriginal by remember { mutableStateOf(false) }
     var isProcessing by remember { mutableStateOf(false) }
@@ -466,13 +467,14 @@ fun PhotoEditorDialog(
                         FilledTonalIconButton(
                             onClick = {
                                 renderAndRun { rendered ->
+                                    val shouldStampOnShare = !spec.applyWatermark && !watermarkOverridden && settings.watermarkEnabled
                                     val ok = withContext(Dispatchers.IO) {
                                         PhotoShareHelper.shareBitmap(
                                             context = context,
                                             bitmap = rendered,
                                             title = title.ifBlank { "Kolam Photo" },
-                                            applyWatermark = false,
-                                            watermarkName = settings.resolvedShareWatermark
+                                            applyWatermark = shouldStampOnShare,
+                                            watermarkName = spec.watermarkText.ifBlank { settings.resolvedShareWatermark }
                                         )
                                     }
                                     rendered.recycle()
@@ -578,13 +580,14 @@ fun PhotoEditorDialog(
                                         onClick = {
                                             saveMenuExpanded = false
                                             renderAndRun { rendered ->
+                                                val shouldStampOnShare = !spec.applyWatermark && !watermarkOverridden && settings.watermarkEnabled
                                                 val ok = withContext(Dispatchers.IO) {
                                                     PhotoShareHelper.shareBitmap(
                                                         context = context,
                                                         bitmap = rendered,
                                                         title = title.ifBlank { "Kolam Photo" },
-                                                        applyWatermark = false,
-                                                        watermarkName = settings.resolvedShareWatermark
+                                                        applyWatermark = shouldStampOnShare,
+                                                        watermarkName = spec.watermarkText.ifBlank { settings.resolvedShareWatermark }
                                                     )
                                                 }
                                                 rendered.recycle()
@@ -861,7 +864,12 @@ fun PhotoEditorDialog(
                                     PhotoEditorAdjustPanel(
                                         spec = spec,
                                         watermarkLabel = PhotoShareHelper.resolveWatermarkLabel(spec.watermarkText),
-                                        onUpdate = { spec = it }
+                                        onUpdate = { next ->
+                                            if (next.applyWatermark != spec.applyWatermark) {
+                                                watermarkOverridden = true
+                                            }
+                                            spec = next
+                                        }
                                     )
                                 }
                                 PhotoEditorTool.FILTERS -> {

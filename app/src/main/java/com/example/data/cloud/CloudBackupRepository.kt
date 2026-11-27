@@ -32,8 +32,10 @@ import java.util.concurrent.TimeUnit
  *    backup file in the signed-in user's Google Drive and cleans up duplicates.
  */
 class CloudBackupRepository(
-    private val httpClient: OkHttpClient = defaultHttpClient()
+    private val httpClientOverride: OkHttpClient? = null
 ) {
+    private val httpClient: OkHttpClient by lazy { httpClientOverride ?: defaultHttpClient() }
+
     companion object {
         const val DRIVE_BACKUP_FILE_NAME = "Kolam Studio Backup.json"
         const val APP_PROPERTY_KEY = "kolamStudioBackup"

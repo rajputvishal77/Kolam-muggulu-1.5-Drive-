@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Animation
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Palette
@@ -39,6 +41,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +52,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +72,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.KolamViewModel
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemePalette
+import com.example.ui.theme.CustomUiTheme
 import com.example.ui.theme.M3SectionHeader
 import com.example.ui.theme.OrionPolygonBadge
 import com.example.ui.theme.m3SpringPress
@@ -151,19 +158,26 @@ fun ExpressiveThemeModeBar(
 
 /**
  * Shared horizontal Material 3 Expressive Theme Platter selector featuring
- * Material You Dynamic Color (Android 12+) and all curated M3E Studio Theme Platters.
+ * Custom UI Themes (+ Create & saved custom themes), Material You Dynamic Color (Android 12+),
+ * and all curated M3E Studio Theme Platters.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ThemePlatterStrip(
     selectedPalette: AppThemePalette,
     dynamicColorEnabled: Boolean,
+    customThemes: List<CustomUiTheme> = emptyList(),
+    activeCustomThemeId: String? = null,
     onSelectDynamic: () -> Unit,
     onSelectPalette: (AppThemePalette) -> Unit,
+    onSelectCustomTheme: ((String) -> Unit)? = null,
+    onCreateCustomTheme: (() -> Unit)? = null,
+    onEditCustomTheme: ((CustomUiTheme) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
     val supportsDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val hasActiveCustom = activeCustomThemeId != null && customThemes.any { it.id == activeCustomThemeId }
 
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -172,11 +186,36 @@ fun ThemePlatterStrip(
             .fillMaxWidth()
             .testTag("theme_platter_strip")
     ) {
+        if (onCreateCustomTheme != null) {
+            item(key = "platter_create_custom") {
+                CreateCustomThemeTile(onClick = onCreateCustomTheme)
+            }
+        }
+        items(customThemes, key = { "custom_${it.id}" }) { custom ->
+            val selected = activeCustomThemeId == custom.id
+            ThemePlatterCard(
+                label = custom.cleanName,
+                selected = selected,
+                primary = custom.primaryColor,
+                secondary = custom.secondaryColor,
+                tertiary = custom.tertiaryColor,
+                isDynamic = false,
+                isCustomEditable = selected && onEditCustomTheme != null,
+                testTag = "theme_platter_custom_${custom.id}",
+                onClick = {
+                    if (selected && onEditCustomTheme != null) {
+                        onEditCustomTheme(custom)
+                    } else {
+                        onSelectCustomTheme?.invoke(custom.id)
+                    }
+                }
+            )
+        }
         if (supportsDynamic) {
             item(key = "platter_dynamic") {
                 ThemePlatterCard(
                     label = "Dynamic",
-                    selected = dynamicColorEnabled,
+                    selected = !hasActiveCustom && dynamicColorEnabled,
                     primary = scheme.primary,
                     secondary = scheme.secondary,
                     tertiary = scheme.tertiary,
@@ -187,7 +226,7 @@ fun ThemePlatterStrip(
             }
         }
         items(AppThemePalette.entries, key = { it.name }) { palette ->
-            val selected = (!dynamicColorEnabled || !supportsDynamic) && selectedPalette == palette
+            val selected = !hasActiveCustom && (!dynamicColorEnabled || !supportsDynamic) && selectedPalette == palette
             ThemePlatterCard(
                 label = palette.label,
                 selected = selected,
@@ -204,6 +243,55 @@ fun ThemePlatterStrip(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
+private fun CreateCustomThemeTile(
+    onClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(18.dp)
+    Surface(
+        color = scheme.secondaryContainer.copy(alpha = 0.72f),
+        shape = shape,
+        border = BorderStroke(1.2.dp, scheme.primary.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .width(82.dp)
+            .m3SpringPress()
+            .clip(shape)
+            .clickable(onClick = onClick)
+            .testTag("theme_platter_create_custom")
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
+        ) {
+            Surface(
+                color = scheme.primary,
+                contentColor = scheme.onPrimary,
+                shape = CircleShape,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Create custom UI theme",
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+            Text(
+                text = "Custom",
+                style = MaterialTheme.typography.labelSmallEmphasized,
+                color = scheme.onSecondaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
 private fun ThemePlatterCard(
     label: String,
     selected: Boolean,
@@ -211,6 +299,7 @@ private fun ThemePlatterCard(
     secondary: Color,
     tertiary: Color,
     isDynamic: Boolean,
+    isCustomEditable: Boolean = false,
     testTag: String,
     onClick: () -> Unit
 ) {
@@ -291,10 +380,10 @@ private fun ThemePlatterCard(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = "Selected $label",
+                                imageVector = if (isCustomEditable) Icons.Rounded.Edit else Icons.Rounded.Check,
+                                contentDescription = if (isCustomEditable) "Edit $label" else "Selected $label",
                                 tint = scheme.primary,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(13.dp)
                             )
                         }
                     }
@@ -347,6 +436,8 @@ fun LookAndFeelSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val colorScheme = MaterialTheme.colorScheme
     val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    var showCustomThemeEditor by remember { mutableStateOf(false) }
+    var editingCustomTheme by remember { mutableStateOf<CustomUiTheme?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -436,15 +527,16 @@ fun LookAndFeelSheet(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Theme Platter",
+                                    text = "Theme Platter & Custom Themes",
                                     style = MaterialTheme.typography.titleSmallEmphasized,
                                     color = colorScheme.onSurface
                                 )
+                                val activeCustom = settings.activeCustomTheme
                                 Text(
-                                    text = if (settings.materialYouEnabled && supportsDynamicColor) {
-                                        "Material You Wallpaper Colors"
-                                    } else {
-                                        "${settings.themePalette.label} · ${settings.themePalette.subtitle}"
+                                    text = when {
+                                        activeCustom != null -> "Custom · ${activeCustom.cleanName} (tap again to edit)"
+                                        settings.materialYouEnabled && supportsDynamicColor -> "Material You Wallpaper Colors"
+                                        else -> "${settings.themePalette.label} · ${settings.themePalette.subtitle}"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colorScheme.onSurfaceVariant,
@@ -452,12 +544,46 @@ fun LookAndFeelSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            FilledTonalButton(
+                                onClick = {
+                                    editingCustomTheme = null
+                                    showCustomThemeEditor = true
+                                },
+                                shapes = ButtonDefaults.shapes(),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .m3SpringPress()
+                                    .testTag("look_and_feel_new_custom_theme_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "New custom theme",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "New",
+                                    style = MaterialTheme.typography.labelMediumEmphasized,
+                                    modifier = Modifier.padding(start = 4.dp)
+                                )
+                            }
                         }
                         ThemePlatterStrip(
                             selectedPalette = settings.themePalette,
                             dynamicColorEnabled = settings.materialYouEnabled && supportsDynamicColor,
+                            customThemes = settings.customThemes,
+                            activeCustomThemeId = settings.activeCustomThemeId,
                             onSelectDynamic = { viewModel.setMaterialYouEnabled(true) },
-                            onSelectPalette = { viewModel.setThemePalette(it) }
+                            onSelectPalette = { viewModel.setThemePalette(it) },
+                            onSelectCustomTheme = { id -> viewModel.selectCustomTheme(id) },
+                            onCreateCustomTheme = {
+                                editingCustomTheme = null
+                                showCustomThemeEditor = true
+                            },
+                            onEditCustomTheme = { theme ->
+                                editingCustomTheme = theme
+                                showCustomThemeEditor = true
+                            }
                         )
                     }
                 }
@@ -526,6 +652,26 @@ fun LookAndFeelSheet(
                 }
             }
         }
+    }
+
+    if (showCustomThemeEditor) {
+        CustomThemeEditorDialog(
+            initialTheme = editingCustomTheme,
+            onSave = { saved ->
+                viewModel.saveCustomTheme(saved, applyImmediately = true)
+                showCustomThemeEditor = false
+                editingCustomTheme = null
+            },
+            onDelete = { id ->
+                viewModel.deleteCustomTheme(id)
+                showCustomThemeEditor = false
+                editingCustomTheme = null
+            },
+            onDismiss = {
+                showCustomThemeEditor = false
+                editingCustomTheme = null
+            }
+        )
     }
 }
 

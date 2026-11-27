@@ -6,33 +6,41 @@ import com.example.engine.ExploreKolamEntry
 import com.example.engine.Gadapa3dViewMode
 import com.example.engine.KolamDesign
 import com.example.engine.PresetKolamLibrary
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.io.File
 import java.util.UUID
 
 class KolamRepository(context: Context) {
     private val appContext = context.applicationContext
-    private val db = KolamDatabase.getInstance(appContext)
-    private val kolamDao = db.kolamDao()
-    private val dotPresetDao = db.dotPresetDao()
-    private val saved3dAreaDao = db.saved3dAreaDao()
+    private val db: KolamDatabase by lazy { KolamDatabase.getInstance(appContext) }
+    private val kolamDao: KolamDao by lazy { db.kolamDao() }
+    private val dotPresetDao: DotPresetDao by lazy { db.dotPresetDao() }
+    private val saved3dAreaDao: Saved3dAreaDao by lazy { db.saved3dAreaDao() }
     private val prefs = SettingsPreferences(appContext)
 
-    val allDesigns: Flow<List<KolamDesign>> = kolamDao.observeAll().map { list ->
-        list.map { it.toDomain() }
-    }
+    val allDesigns: Flow<List<KolamDesign>> = flow {
+        emitAll(kolamDao.observeAll().map { list -> list.map { it.toDomain() } })
+    }.flowOn(Dispatchers.IO)
 
-    val allDotPresets: Flow<List<DotPreset>> = dotPresetDao.observeAll().map { list ->
-        list.map { it.toDomain() }
-    }
+    val allDotPresets: Flow<List<DotPreset>> = flow {
+        emitAll(dotPresetDao.observeAll().map { list -> list.map { it.toDomain() } })
+    }.flowOn(Dispatchers.IO)
 
-    val allSaved3dAreas: Flow<List<ExploreKolamEntry>> = saved3dAreaDao.observeAll().map { entities ->
-        entities
-            .filter { File(it.bitmapPath).exists() }
-            .map { it.toExploreEntry() }
-    }
+    val allSaved3dAreas: Flow<List<ExploreKolamEntry>> = flow {
+        emitAll(
+            saved3dAreaDao.observeAll().map { entities ->
+                entities
+                    .filter { File(it.bitmapPath).exists() }
+                    .map { it.toExploreEntry() }
+            }
+        )
+    }.flowOn(Dispatchers.IO)
 
     val settings: Flow<AppSettings> = prefs.settingsFlow
     val cloudAutoSyncEnabled: Flow<Boolean> = prefs.cloudAutoSyncEnabledFlow
@@ -48,8 +56,16 @@ class KolamRepository(context: Context) {
                     kolamDao.insert(KolamEntity.fromDomain(starter.copy(isPreloaded = false)))
                 }
             }
+            if (dotPresetDao.count() == 0) {
+                dotPresetDao.insertAll(
+                    PresetKolamLibrary.createDefaultDotPresets().map { DotPresetEntity.fromDomain(it) }
+                )
+            }
             prefs.markDefaultsSeeded()
         }
+    }
+
+    suspend fun ensureDotPresetsSeededIfEmpty() {
         if (dotPresetDao.count() == 0) {
             dotPresetDao.insertAll(
                 PresetKolamLibrary.createDefaultDotPresets().map { DotPresetEntity.fromDomain(it) }

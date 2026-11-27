@@ -113,6 +113,9 @@ fun SettingsSheet(
         BackHandler { activePage = SettingsSubPage.HOME }
     }
 
+    var showCustomThemeEditor by remember { mutableStateOf(false) }
+    var editingCustomTheme by remember { mutableStateOf<com.example.ui.theme.CustomUiTheme?>(null) }
+
     // Remember stable callbacks once so SettingsScreen rows skip unnecessary recompositions
     val callbacks = remember(viewModel, onDismiss) {
         SettingsScreenCallbacks(
@@ -128,6 +131,15 @@ fun SettingsSheet(
             onSelectHomeStartTab = { tab -> viewModel.setHomeStartTab(tab) },
             onSelectThemeMode = { mode -> viewModel.setThemeMode(mode) },
             onSelectThemePalette = { palette -> viewModel.setThemePalette(palette) },
+            onSelectCustomTheme = { id -> viewModel.selectCustomTheme(id) },
+            onCreateCustomTheme = {
+                editingCustomTheme = null
+                showCustomThemeEditor = true
+            },
+            onEditCustomTheme = { theme ->
+                editingCustomTheme = theme
+                showCustomThemeEditor = true
+            },
             onToggleDynamicColor = { enabled -> viewModel.setMaterialYouEnabled(enabled) },
             onOpenCourtyardGrid = {
                 onDismiss()
@@ -287,6 +299,26 @@ fun SettingsSheet(
             }
         }
     }
+
+    if (showCustomThemeEditor) {
+        CustomThemeEditorDialog(
+            initialTheme = editingCustomTheme,
+            onSave = { saved ->
+                viewModel.saveCustomTheme(saved, applyImmediately = true)
+                showCustomThemeEditor = false
+                editingCustomTheme = null
+            },
+            onDelete = { id ->
+                viewModel.deleteCustomTheme(id)
+                showCustomThemeEditor = false
+                editingCustomTheme = null
+            },
+            onDismiss = {
+                showCustomThemeEditor = false
+                editingCustomTheme = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -348,6 +380,8 @@ private fun SettingsHomePage(
             savedDesignCount = savedDesigns.size,
             themeMode = settings.themeMode,
             themePalette = settings.themePalette,
+            activeCustomThemeId = settings.activeCustomThemeId,
+            customThemes = settings.customThemes,
             dynamicColorEnabled = settings.materialYouEnabled,
             drawingPaletteMode = settings.drawingPaletteMode,
             activeKolamPaletteName = settings.activeDrawingPaletteLabel,

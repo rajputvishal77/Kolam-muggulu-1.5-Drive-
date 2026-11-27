@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.CropFree
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
@@ -104,8 +105,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
@@ -127,6 +131,7 @@ import com.example.data.CameraCaptureHelper
 import com.example.data.Explore3dAreaStore
 import com.example.data.ExploreBatchImportPreview
 import com.example.data.ExploreImportPreview
+import com.example.data.ExploreThumbnailCache
 import com.example.data.ExploreUploadStore
 import com.example.data.PhotoShareHelper
 import com.example.engine.DotShape
@@ -497,16 +502,31 @@ fun ExploreKolamSection(
             )
         if (normalizedQuery.isEmpty()) base else base.filter(matchesSearch)
     }
+    val initialAspectRatios = remember(uploadedEntries, gadapaHeroEntries) {
+        buildMap {
+            for (entry in uploadedEntries) {
+                val cached = ExploreThumbnailCache.getCachedAspectRatio(entry.localImagePath)
+                if (cached != null) put(entry.id, cached)
+            }
+            for (entry in gadapaHeroEntries) {
+                if (entry.id !in this) {
+                    val cached = ExploreThumbnailCache.getCachedAspectRatio(entry.localImagePath)
+                    if (cached != null) put(entry.id, cached)
+                }
+            }
+        }
+    }
     val entryAspectRatios by produceState<Map<String, Float>>(
-        initialValue = emptyMap(),
+        initialValue = initialAspectRatios,
         key1 = uploadedEntries,
         key2 = gadapaHeroEntries
     ) {
         val candidates = (uploadedEntries + gadapaHeroEntries).distinctBy { it.id }
+        if (candidates.all { it.id in value }) return@produceState
         value = withContext(Dispatchers.IO) {
             candidates.associate { entry ->
                 val ratio = entry.localImagePath?.let { path ->
-                    Explore3dAreaStore.readImageAspectRatioFromFile(path)
+                    ExploreThumbnailCache.loadAspectRatio(path)
                 } ?: computeKolamDotsAspectRatio(entry.design, defaultVerticalRatio = 0.75f)
                 entry.id to ratio
             }
@@ -572,7 +592,7 @@ fun ExploreKolamSection(
                 start = 16.dp + systemNavStart,
                 end = 16.dp + systemNavEnd,
                 top = topPadding.calculateTopPadding() + 4.dp,
-                bottom = systemNavBottom + bottomPadding.calculateBottomPadding() + 104.dp
+                bottom = systemNavBottom + bottomPadding.calculateBottomPadding() + 132.dp
             ),
             modifier = Modifier
                 .fillMaxSize()
@@ -697,25 +717,30 @@ fun ExploreKolamSection(
                                 } else {
                                     filterOption.label
                                 }
+                                val filterIcon = when (filterOption) {
+                                    ExploreCarouselFilter.ALL -> Icons.Rounded.Collections
+                                    ExploreCarouselFilter.CAMERA -> Icons.Rounded.CameraAlt
+                                    ExploreCarouselFilter.IMPORTED -> Icons.Rounded.PhotoLibrary
+                                    ExploreCarouselFilter.SCAN_3D -> Icons.Rounded.ViewInAr
+                                }
                                 FilterChip(
                                     selected = selected,
                                     onClick = { carouselFilter = filterOption },
                                     label = {
                                         Text(
                                             text = labelText,
-                                            style = MaterialTheme.typography.labelLarge
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     },
-                                    leadingIcon = if (selected) {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Filled.Done,
-                                                contentDescription = "Selected ${filterOption.label}",
-                                                modifier = Modifier.size(FilterChipDefaults.IconSize)
-                                            )
-                                        }
-                                    } else {
-                                        null
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (selected) Icons.Filled.Done else filterIcon,
+                                            contentDescription = if (selected) "Selected ${filterOption.label}" else filterOption.label,
+                                            modifier = Modifier.size(FilterChipDefaults.IconSize)
+                                        )
                                     },
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
@@ -776,7 +801,10 @@ fun ExploreKolamSection(
                             }
                         }
                     } else {
-                        key(carouselFilter, carouselEntries.size, normalizedQuery) {
+                        val carouselContentKey = remember(carouselEntries) {
+                            carouselEntries.joinToString("|") { it.id }
+                        }
+                        key(carouselContentKey) {
                             val carouselState = rememberCarouselState { carouselEntries.size }
                             HorizontalMultiBrowseCarousel(
                                 state = carouselState,
@@ -881,25 +909,31 @@ fun ExploreKolamSection(
                         } else {
                             cat.label
                         }
+                        val catIcon = when (cat) {
+                            ExploreCategory.ALL -> Icons.Rounded.Collections
+                            ExploreCategory.KOLAM -> Icons.Rounded.Spa
+                            ExploreCategory.GADAPA -> Icons.Rounded.CropFree
+                            ExploreCategory.RANGOLI -> Icons.Rounded.Palette
+                            ExploreCategory.IMPORTED -> Icons.Rounded.PhotoLibrary
+                        }
                         FilterChip(
                             selected = selected,
                             onClick = { selectedCategory = cat },
                             label = {
                                 Text(
                                     text = chipLabel,
-                                    style = MaterialTheme.typography.labelLarge
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             },
-                            leadingIcon = if (selected) {
-                                {
-                                    Icon(
-                                        imageVector = Icons.Filled.Done,
-                                        contentDescription = "Selected ${cat.label}",
-                                        modifier = Modifier.size(FilterChipDefaults.IconSize)
-                                    )
-                                }
-                            } else {
-                                null
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (selected) Icons.Filled.Done else catIcon,
+                                    contentDescription = if (selected) "Selected ${cat.label}" else cat.label,
+                                    modifier = Modifier.size(FilterChipDefaults.IconSize)
+                                )
                             },
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
@@ -986,12 +1020,12 @@ fun ExploreKolamSection(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         ) {
                             Text(
-                                text = if (showAllTraditional) "All" else "Filter",
+                                text = if (showAllTraditional) "Carousel" else "Grid",
                                 style = MaterialTheme.typography.labelMediumEmphasized
                             )
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = "Toggle full collection view",
+                                contentDescription = if (showAllTraditional) "Switch to Fading Carousel view" else "Switch to Grid view",
                                 modifier = Modifier
                                     .size(16.dp)
                                     .graphicsLayer { rotationZ = if (showAllTraditional) 90f else 0f }
@@ -1083,6 +1117,18 @@ fun ExploreKolamSection(
                             }
                         )
                     }
+                }
+            } else if (!showAllTraditional) {
+                item(key = "explore_fading_gallery_carousel", span = { GridItemSpan(maxLineSpan) }) {
+                    ExploreFadingGalleryCarousel(
+                        entries = gridLibraryEntries,
+                        isDark = isDark,
+                        showDots = settings.showDots,
+                        dotShape = settings.dotShape,
+                        paletteColors = paletteColors,
+                        dotColor = dotColor,
+                        onOpenEntry = { entry -> handleEntryClick(entry) }
+                    )
                 }
             } else {
                 items(
@@ -1405,7 +1451,7 @@ fun ExploreKolamSection(
                 settings.watermarkEnabled &&
                 !preview.skipAutoWatermark,
             primarySaveLabel = "Apply",
-            onSaveEdited = { editedBitmap, _ ->
+            onSaveEdited = { editedBitmap, watermarkApplied ->
                 scope.launch {
                     val tempResult = withContext(Dispatchers.IO) {
                         PhotoShareHelper.writeBitmapToTempUri(
@@ -1429,7 +1475,7 @@ fun ExploreKolamSection(
                             uri = editedUri,
                             previewBitmap = previewThumb,
                             fileSummary = "${preview.sourceType.label} · Edited Photo",
-                            skipAutoWatermark = true
+                            skipAutoWatermark = watermarkApplied
                         )
                         editingImportPreview = null
                         onShowMessage("Photo edits applied — ready to save or share")
@@ -1564,7 +1610,7 @@ fun ExploreKolamSection(
                                 context = context,
                                 filePath = imgPath,
                                 title = chosen.title,
-                                applyWatermark = false,
+                                applyWatermark = settings.watermarkEnabled,
                                 watermarkName = settings.resolvedShareWatermark
                             )
                         }
@@ -1653,7 +1699,7 @@ fun ExploreKolamSection(
                                 context = context,
                                 filePath = imgPath,
                                 title = chosen.title,
-                                applyWatermark = false,
+                                applyWatermark = settings.watermarkEnabled,
                                 watermarkName = settings.resolvedShareWatermark
                             )
                         }
@@ -1739,13 +1785,13 @@ private fun GadapaCenteredHeroCarousel(
 
                 HorizontalCenteredHeroCarousel(
                     state = carouselState,
-                    maxItemWidth = animatedWidth,
+                    maxItemWidth = animatedWidth.coerceAtLeast(1.dp),
                     itemSpacing = 8.dp,
                     flingBehavior = CarouselDefaults.singleAdvanceFlingBehavior(state = carouselState),
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(animatedHeight)
+                        .height(animatedHeight.coerceAtLeast(1.dp))
                         .testTag(testTag)
                 ) { idx ->
                     val item = entries[idx]
@@ -1862,6 +1908,236 @@ private fun GadapaCenteredHeroCarousel(
                             .heightIn(min = 48.dp)
                             .m3SpringPress()
                             .testTag("explore_gadapa_hero_open_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Open ${focusedEntry.title}",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Open",
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Material 3 Expressive Fading HorizontalMultiBrowseCarousel for "My Explore Gallery":
+ * - Smoothly fades item captions, scrims, and peeking card emphasis using `carouselItemDrawInfo`
+ *   as items expand to full browse width and collapse toward the side edges.
+ * - Applies a soft horizontal edge fade so gallery cards glide gracefully into view.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ExploreFadingGalleryCarousel(
+    entries: List<ExploreKolamEntry>,
+    isDark: Boolean,
+    showDots: Boolean,
+    dotShape: DotShape,
+    paletteColors: List<Color>,
+    dotColor: Color,
+    onOpenEntry: (ExploreKolamEntry) -> Unit
+) {
+    if (entries.isEmpty()) return
+    val scheme = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val idsKey = remember(entries) { entries.joinToString("|") { it.id } }
+
+    key(idsKey) {
+        val carouselState = rememberCarouselState { entries.size }
+        val focusedIndex = carouselState.currentItem.coerceIn(0, entries.lastIndex)
+        val focusedEntry = entries[focusedIndex]
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            val edgeFadeModifier = if (entries.size > 1) {
+                Modifier
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        val fadeWidthPx = 22.dp.toPx().coerceAtMost(size.width * 0.14f)
+                        if (fadeWidthPx > 0f && size.width > 1f) {
+                            val startFrac = (fadeWidthPx / size.width).coerceIn(0.01f, 0.25f)
+                            val endFrac = (1f - startFrac).coerceIn(0.75f, 0.99f)
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    0f to Color.Transparent,
+                                    startFrac to Color.Black,
+                                    endFrac to Color.Black,
+                                    1f to Color.Transparent
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
+                    }
+            } else {
+                Modifier
+            }
+
+            HorizontalMultiBrowseCarousel(
+                state = carouselState,
+                preferredItemWidth = 248.dp,
+                itemSpacing = 10.dp,
+                flingBehavior = CarouselDefaults.singleAdvanceFlingBehavior(state = carouselState),
+                contentPadding = PaddingValues(horizontal = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(238.dp)
+                    .then(edgeFadeModifier)
+                    .testTag("explore_fading_gallery_carousel")
+            ) { idx ->
+                val item = entries[idx]
+                val cardShape = MaterialTheme.shapes.extraLarge
+                val cardBg = if (isDark) {
+                    lerp(scheme.surfaceContainerHigh, item.cardAccentColor, 0.30f)
+                } else {
+                    lerp(scheme.surfaceContainerLowest, item.cardAccentColor, 0.14f)
+                }
+                val cardBgEnd = if (isDark) {
+                    lerp(scheme.surfaceContainer, item.cardAccentColor, 0.16f)
+                } else {
+                    lerp(scheme.surfaceContainerLow, item.cardAccentColor, 0.22f)
+                }
+
+                // Smooth fading curve driven by the item's live carousel draw size
+                val drawInfo = carouselItemDrawInfo
+                val sizeRange = (drawInfo.maxSize - drawInfo.minSize).coerceAtLeast(1f)
+                val expandFraction = if (entries.size == 1) {
+                    1f
+                } else {
+                    ((drawInfo.size - drawInfo.minSize) / sizeRange).coerceIn(0f, 1f)
+                }
+                val itemVisualAlpha = 0.62f + 0.38f * expandFraction
+                val overlayAlpha = ((expandFraction - 0.42f) / 0.58f).coerceIn(0f, 1f)
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .maskClip(cardShape)
+                        .graphicsLayer { alpha = itemVisualAlpha }
+                        .background(
+                            if (item.localImagePath != null) {
+                                Brush.verticalGradient(listOf(scheme.surfaceContainerLowest, scheme.surfaceContainerLow))
+                            } else {
+                                Brush.verticalGradient(listOf(cardBg, cardBgEnd))
+                            }
+                        )
+                        .clickable {
+                            if (idx == carouselState.currentItem || expandFraction >= 0.75f) {
+                                onOpenEntry(item)
+                            } else {
+                                scope.launch { carouselState.animateScrollToItem(idx) }
+                            }
+                        }
+                        .testTag("explore_fading_item_${item.id}")
+                ) {
+                    ExploreDesignThumbnail(
+                        design = item.design,
+                        localImagePath = item.localImagePath,
+                        title = item.title,
+                        showDots = showDots,
+                        dotShape = dotShape,
+                        paletteColors = paletteColors,
+                        dotColor = dotColor,
+                        contentScale = ContentScale.Crop,
+                        modifier = if (item.localImagePath != null) {
+                            Modifier.fillMaxSize()
+                        } else {
+                            Modifier
+                                .fillMaxSize()
+                                .padding(18.dp)
+                        }
+                    )
+
+                    // Fading bottom gradient scrim + title/category label revealed as card expands
+                    if (overlayAlpha > 0.01f) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .graphicsLayer { alpha = overlayAlpha }
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.72f)
+                                        )
+                                    )
+                                )
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.titleSmallEmphasized,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${item.category.label} · ${if (item.localImagePath != null) "Photo" else item.design.formula}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.84f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Focused item caption & Open button cleanly underneath
+            Surface(
+                color = scheme.surfaceContainerLow,
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("explore_fading_gallery_caption")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = focusedEntry.title,
+                            style = MaterialTheme.typography.titleSmallEmphasized,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${focusedEntry.category.label} · ${focusedIndex + 1} / ${entries.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = { onOpenEntry(focusedEntry) },
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .m3SpringPress()
+                            .testTag("explore_fading_gallery_open_btn")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,

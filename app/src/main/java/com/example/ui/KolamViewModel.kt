@@ -10,10 +10,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AppSettings
 import com.example.data.ArPhotoStore
 import com.example.data.Explore3dAreaStore
+import com.example.data.ExploreThumbnailCache
 import com.example.data.ExploreUploadStore
 import com.example.data.HomeStartTab
 import com.example.data.KolamJsonCodec
 import com.example.data.KolamRepository
+import com.example.data.SettingsPreferences
 import com.example.data.cloud.CloudSyncUiState
 import com.example.engine.BoxPlayEngine
 import com.example.engine.BoxPreset
@@ -239,11 +241,14 @@ data class GalleryUiState(
 
 class KolamViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = KolamRepository(application)
+    private val initialStartupSettings = SettingsPreferences.readStartupSnapshot(application)
 
     private val _currentTab = MutableStateFlow(AppDestination.LEARN)
     val currentTab: StateFlow<AppDestination> = _currentTab.asStateFlow()
 
-    private val _homeExploreSelected = MutableStateFlow(false)
+    private val _homeExploreSelected = MutableStateFlow(
+        initialStartupSettings.homeStartTab == HomeStartTab.EXPLORE
+    )
     val homeExploreSelected: StateFlow<Boolean> = _homeExploreSelected.asStateFlow()
 
     private val _openedPracticeFromExplore = MutableStateFlow(false)
@@ -256,8 +261,23 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
     private val _activeDesign = MutableStateFlow(initialDesign)
     val activeDesign: StateFlow<KolamDesign> = _activeDesign.asStateFlow()
 
+    // Lightweight placeholder so cold start never runs heavy Prastaram geometry math on the Main Thread;
+    // init immediately computes full geometry for the restored design on a background dispatcher.
     private val _geometry = MutableStateFlow(
-        PrastaramEngine.analyzeGeometry(design = initialDesign)
+        KolamGeometry(
+            loops = emptyList(),
+            gateSites = emptyList(),
+            totalLength = 0f,
+            totalArea = 0f,
+            loopCount = 0,
+            pingalaIndex = BigInteger.ZERO,
+            totalCombinations = BigInteger.ONE,
+            symmetrySupport = emptyList(),
+            minX = 0f,
+            maxX = 2f,
+            minY = 0f,
+            maxY = 2f
+        )
     )
     val geometry: StateFlow<KolamGeometry> = _geometry.asStateFlow()
 
@@ -268,7 +288,7 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val settings: StateFlow<AppSettings> = repository.settings
-        .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, initialStartupSettings)
 
     private val _learnState = MutableStateFlow(LearnPlaybackState())
     val learnState: StateFlow<LearnPlaybackState> = _learnState.asStateFlow()
@@ -403,6 +423,12 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
             _uploadedExploreEntries.value = uploads
             _exploreEntries.value = uploads
             _exploreLoading.value = false
+            val imagePaths = uploads.mapNotNull { it.localImagePath }
+            if (imagePaths.isNotEmpty()) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    ExploreThumbnailCache.prewarmThumbnails(imagePaths, maxDimPx = 720, limit = 6)
+                }
+            }
         }
     }
 
@@ -862,12 +888,18 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        if (initialStartupSettings.homeStartTab == HomeStartTab.EXPLORE) {
+            loadExploreCatalogIfNeeded()
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val persistedSettings = repository.settings.first()
+            SettingsPreferences.writeStartupSnapshot(getApplication(), persistedSettings)
             withContext(Dispatchers.Main) {
                 if (!userChangedHomeSubTab) {
                     val startExplore = persistedSettings.homeStartTab == HomeStartTab.EXPLORE
-                    _homeExploreSelected.value = startExplore
+                    if (_homeExploreSelected.value != startExplore) {
+                        _homeExploreSelected.value = startExplore
+                    }
                     if (startExplore) {
                         loadExploreCatalogIfNeeded()
                     }
@@ -893,6 +925,7 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
                 applyActiveDesignResettingStage(restored, precomputedGeometry = restoredGeometry)
                 initialDbRestored = true
             }
+            repository.ensureDotPresetsSeededIfEmpty()
         }
         // Keep activeDesign favorite flag synced and clear activeDesign if deleted from Room
         viewModelScope.launch {
@@ -1096,6 +1129,7 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
             repository.updateSettings {
                 it.copy(
                     themePalette = palette,
+                    activeCustomThemeId = null,
                     materialYouEnabled = false
                 )
             }
@@ -1106,8 +1140,73 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
     fun setMaterialYouEnabled(enabled: Boolean) {
         hapticClick()
         viewModelScope.launch {
-            repository.updateSettings { it.copy(materialYouEnabled = enabled) }
+            repository.updateSettings {
+                it.copy(
+                    materialYouEnabled = enabled,
+                    activeCustomThemeId = if (enabled) null else it.activeCustomThemeId
+                )
+            }
         }
+    }
+
+    fun selectCustomTheme(themeId: String) {
+        val target = settings.value.customThemes.firstOrNull { it.id == themeId } ?: return
+        hapticClick()
+        viewModelScope.launch {
+            repository.updateSettings {
+                it.copy(
+                    activeCustomThemeId = target.id,
+                    materialYouEnabled = false
+                )
+            }
+        }
+        emitMessage("Custom Theme: ${target.cleanName}")
+    }
+
+    fun saveCustomTheme(
+        theme: com.example.ui.theme.CustomUiTheme,
+        applyImmediately: Boolean = true
+    ) {
+        val sanitized = theme.copy(
+            name = theme.cleanName,
+            primaryHex = com.example.ui.theme.CustomUiTheme.normalizeHex(theme.primaryHex, "#4C4ECD"),
+            secondaryHex = com.example.ui.theme.CustomUiTheme.normalizeHex(theme.secondaryHex, "#7478F8"),
+            tertiaryHex = com.example.ui.theme.CustomUiTheme.normalizeHex(theme.tertiaryHex, "#00897B"),
+            surfaceTintStrength = theme.surfaceTintStrength.coerceIn(0f, 0.22f)
+        )
+        hapticClick()
+        viewModelScope.launch {
+            repository.updateSettings { current ->
+                val existingIdx = current.customThemes.indexOfFirst { it.id == sanitized.id }
+                val updatedList = if (existingIdx >= 0) {
+                    current.customThemes.toMutableList().apply { set(existingIdx, sanitized) }
+                } else {
+                    (listOf(sanitized) + current.customThemes).take(com.example.ui.theme.CustomUiTheme.MAX_SAVED_THEMES)
+                }
+                current.copy(
+                    customThemes = updatedList,
+                    activeCustomThemeId = if (applyImmediately) sanitized.id else current.activeCustomThemeId,
+                    materialYouEnabled = if (applyImmediately) false else current.materialYouEnabled
+                )
+            }
+        }
+        emitMessage("Saved theme: ${sanitized.cleanName}")
+    }
+
+    fun deleteCustomTheme(themeId: String) {
+        val target = settings.value.customThemes.firstOrNull { it.id == themeId } ?: return
+        hapticTick()
+        viewModelScope.launch {
+            repository.updateSettings { current ->
+                val remaining = current.customThemes.filterNot { it.id == themeId }
+                val nextActiveId = if (current.activeCustomThemeId == themeId) null else current.activeCustomThemeId
+                current.copy(
+                    customThemes = remaining,
+                    activeCustomThemeId = nextActiveId
+                )
+            }
+        }
+        emitMessage("Deleted theme: ${target.cleanName}")
     }
 
     fun setSmoothMotionEnabled(enabled: Boolean) {

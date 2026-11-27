@@ -496,9 +496,11 @@ object ExploreUploadStore {
             val existing = loadUploads(context)
             val target = existing.firstOrNull { it.id == entryId } ?: return false
             target.localFilePath?.let { path ->
+                ExploreThumbnailCache.invalidatePath(path)
                 runCatching { File(path).delete() }
             }
             target.localImagePath?.let { path ->
+                ExploreThumbnailCache.invalidatePath(path)
                 if (path != target.localFilePath) {
                     runCatching { File(path).delete() }
                 }
@@ -535,6 +537,8 @@ object ExploreUploadStore {
         )
         val updatedList = existing.map { if (it.id == entryId) updated else it }
         persistIndex(context, updatedList)
+        ExploreThumbnailCache.invalidatePath(oldPath)
+        ExploreThumbnailCache.invalidatePath(destFile.absolutePath)
         if (!oldPath.isNullOrBlank() && oldPath != destFile.absolutePath) {
             runCatching { File(oldPath).delete() }
         }
@@ -921,6 +925,7 @@ object ExploreUploadStore {
                 val dest = File(dir, "$safeId.$ext")
                 if (!dest.canonicalPath.startsWith(canonicalRoot)) continue
                 runCatching { dest.writeBytes(bytes) }.onFailure { continue }
+                ExploreThumbnailCache.invalidatePath(dest.absolutePath)
                 savedFile = dest
                 savedImagePath = dest.absolutePath
             } else if (item.fileTextContent.isNotBlank()) {

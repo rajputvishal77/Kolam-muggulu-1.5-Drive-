@@ -146,8 +146,11 @@ object KolamPdfExporter {
         }
         val chooser = Intent.createChooser(intent, "Share A4 Printable PDF").apply {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (context !is android.app.Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         }
-        context.startActivity(chooser)
+        runCatching { context.startActivity(chooser) }
     }
 
     fun savePdfToDownloads(context: Context, cacheUri: Uri, title: String): Uri? {
@@ -155,18 +158,42 @@ object KolamPdfExporter {
         val cleanName = title.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "Kolam" }
         val fileName = "${cleanName}_${System.currentTimeMillis()}.pdf"
         val resolver = context.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-            put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
-            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Kolam Studio")
-        }
-        val destUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
-        resolver.openInputStream(cacheUri)?.use { input ->
-            resolver.openOutputStream(destUri)?.use { output ->
-                input.copyTo(output)
+
+        fun tryInsertAndCopy(relativePath: String): Uri? {
+            var insertedUri: Uri? = null
+            return try {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+                    put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val destUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+                insertedUri = destUri
+                val copied = resolver.openInputStream(cacheUri)?.use { input ->
+                    resolver.openOutputStream(destUri)?.use { output ->
+                        input.copyTo(output)
+                        output.flush()
+                        true
+                    }
+                } ?: false
+                if (!copied) {
+                    runCatching { resolver.delete(destUri, null, null) }
+                    return null
+                }
+                val finalizeValues = ContentValues().apply {
+                    put(MediaStore.Downloads.IS_PENDING, 0)
+                }
+                runCatching { resolver.update(destUri, finalizeValues, null, null) }
+                destUri
+            } catch (_: Throwable) {
+                insertedUri?.let { runCatching { resolver.delete(it, null, null) } }
+                null
             }
         }
-        return destUri
+
+        return tryInsertAndCopy("${Environment.DIRECTORY_DOWNLOADS}/Kolam Studio")
+            ?: tryInsertAndCopy(Environment.DIRECTORY_DOWNLOADS)
     }
 
     private fun renderSingleSheetPage(

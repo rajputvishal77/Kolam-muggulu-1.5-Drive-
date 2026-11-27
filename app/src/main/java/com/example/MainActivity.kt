@@ -129,6 +129,7 @@ class MainActivity : ComponentActivity() {
             KolamStudioTheme(
                 themeMode = settings.themeMode,
                 themePalette = settings.themePalette,
+                activeCustomTheme = settings.activeCustomTheme,
                 materialYouEnabled = settings.materialYouEnabled,
                 transparentThemeEnabled = settings.transparentThemeEnabled,
                 smoothMotionEnabled = settings.smoothMotionEnabled

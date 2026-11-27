@@ -29,6 +29,7 @@ import androidx.core.view.WindowCompat
 val LocalIsDarkTheme = compositionLocalOf { false }
 val LocalThemeMode = compositionLocalOf { AppThemeMode.SYSTEM }
 val LocalThemePalette = compositionLocalOf { AppThemePalette.ORION_INDIGO }
+val LocalActiveCustomTheme = compositionLocalOf<CustomUiTheme?> { null }
 val LocalSmoothMotionEnabled = compositionLocalOf { true }
 val LocalTransparentTheme = compositionLocalOf { false }
 
@@ -97,6 +98,7 @@ fun glassBorderColor(transparentTheme: Boolean): Color {
 fun KolamStudioTheme(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     themePalette: AppThemePalette = AppThemePalette.ORION_INDIGO,
+    activeCustomTheme: CustomUiTheme? = null,
     materialYouEnabled: Boolean = true,
     transparentThemeEnabled: Boolean = false,
     smoothMotionEnabled: Boolean = true,
@@ -110,15 +112,20 @@ fun KolamStudioTheme(
     val useDarkTheme = effectiveMode != AppThemeMode.LIGHT
 
     val context = LocalContext.current
-    val colorScheme: ColorScheme = if (materialYouEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        when (effectiveMode) {
-            AppThemeMode.LIGHT -> dynamicLightColorScheme(context)
-            AppThemeMode.DARK, AppThemeMode.SYSTEM -> dynamicDarkColorScheme(context)
-            AppThemeMode.DUSK -> applyDuskRamp(dynamicDarkColorScheme(context))
-            AppThemeMode.OLED -> applyOledRamp(dynamicDarkColorScheme(context))
+    val colorScheme: ColorScheme = when {
+        activeCustomTheme != null -> buildCustomColorScheme(
+            customTheme = activeCustomTheme,
+            effectiveMode = effectiveMode
+        )
+        materialYouEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            when (effectiveMode) {
+                AppThemeMode.LIGHT -> dynamicLightColorScheme(context)
+                AppThemeMode.DARK, AppThemeMode.SYSTEM -> dynamicDarkColorScheme(context)
+                AppThemeMode.DUSK -> applyDuskRamp(dynamicDarkColorScheme(context))
+                AppThemeMode.OLED -> applyOledRamp(dynamicDarkColorScheme(context))
+            }
         }
-    } else {
-        buildPaletteColorScheme(palette = themePalette, effectiveMode = effectiveMode)
+        else -> buildPaletteColorScheme(palette = themePalette, effectiveMode = effectiveMode)
     }
 
     val motionScheme: MotionScheme = if (smoothMotionEnabled) {
@@ -144,6 +151,7 @@ fun KolamStudioTheme(
         LocalIsDarkTheme provides useDarkTheme,
         LocalThemeMode provides effectiveMode,
         LocalThemePalette provides themePalette,
+        LocalActiveCustomTheme provides activeCustomTheme,
         LocalSmoothMotionEnabled provides smoothMotionEnabled,
         LocalTransparentTheme provides transparentThemeEnabled,
         LocalOrionSemanticColors provides OrionSemanticColors(),

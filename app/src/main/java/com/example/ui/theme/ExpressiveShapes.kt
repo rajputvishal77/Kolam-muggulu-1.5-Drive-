@@ -95,12 +95,14 @@ fun OrionThumbnailContainer(
         animationSpec = spatialSpec,
         label = "thumbnail_inset_morph"
     )
+    val safeCorner = cornerRadius.coerceAtLeast(0.dp)
+    val safeInset = contentInset.coerceAtLeast(0.dp)
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(size)
-            .padding(contentInset)
-            .clip(RoundedCornerShape(cornerRadius))
+            .padding(safeInset)
+            .clip(RoundedCornerShape(safeCorner))
             .background(containerColor)
     ) {
         content()
@@ -144,12 +146,12 @@ fun MorphBlobEmptyState(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = modifier.padding(horizontal = 24.dp, vertical = 20.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier.padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(96.dp)
+            modifier = Modifier.size(80.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -162,7 +164,7 @@ fun MorphBlobEmptyState(
                 imageVector = icon,
                 contentDescription = title,
                 tint = cs.onPrimaryContainer,
-                modifier = Modifier.size(38.dp)
+                modifier = Modifier.size(34.dp)
             )
         }
         Text(
@@ -373,11 +375,13 @@ fun rememberAnimatedSegmentedHorizontalShape(
         animationSpec = spec,
         label = "seg_h_end"
     )
+    val safeStart = start.coerceAtLeast(0.dp)
+    val safeEnd = end.coerceAtLeast(0.dp)
     return RoundedCornerShape(
-        topStart = start,
-        bottomStart = start,
-        topEnd = end,
-        bottomEnd = end
+        topStart = safeStart,
+        bottomStart = safeStart,
+        topEnd = safeEnd,
+        bottomEnd = safeEnd
     )
 }
 
@@ -402,10 +406,12 @@ fun rememberAnimatedSegmentedVerticalShape(
         animationSpec = spec,
         label = "seg_v_bottom"
     )
+    val safeTop = top.coerceAtLeast(0.dp)
+    val safeBottom = bottom.coerceAtLeast(0.dp)
     return RoundedCornerShape(
-        topStart = top,
-        topEnd = top,
-        bottomStart = bottom,
-        bottomEnd = bottom
+        topStart = safeTop,
+        topEnd = safeTop,
+        bottomStart = safeBottom,
+        bottomEnd = safeBottom
     )
 }
