@@ -50,6 +50,9 @@ interface DotPresetDao {
     @Query("SELECT * FROM dot_presets ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<DotPresetEntity>>
 
+    @Query("SELECT * FROM dot_presets ORDER BY createdAt DESC")
+    suspend fun getAllOnce(): List<DotPresetEntity>
+
     @Query("SELECT COUNT(*) FROM dot_presets")
     suspend fun count(): Int
 

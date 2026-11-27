@@ -8,8 +8,11 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
+import android.util.Base64
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import com.example.data.cloud.BackedUp3dArea
+import com.example.data.cloud.DriveBackupCodec
 import com.example.engine.ExploreCategory
 import com.example.engine.ExploreKolamEntry
 import com.example.engine.ExploreUploadSource
@@ -745,5 +748,148 @@ object Explore3dAreaStore {
                 )
             }
         }
+    }
+
+    private const val MAX_3D_BACKUP_ASSET_BYTES = 6 * 1024 * 1024
+
+    /**
+     * Exports all saved 3D Gadapa areas and Pure 3D models (including texture PNGs and binary
+     * triangle mesh data) into self-contained payloads for the single-file Google Drive backup.
+     */
+    fun exportEntitiesForBackup(entities: List<Saved3dAreaEntity>): List<BackedUp3dArea> {
+        return entities.mapNotNull { entity ->
+            runCatching {
+                val primaryFile = File(entity.bitmapPath)
+                if (!primaryFile.exists() || !primaryFile.isFile || primaryFile.length() <= 0L || primaryFile.length() > MAX_3D_BACKUP_ASSET_BYTES) {
+                    return@runCatching null
+                }
+                val primaryB64 = Base64.encodeToString(primaryFile.readBytes(), Base64.NO_WRAP)
+                val primaryExt = DriveBackupCodec.sanitizeImageExtension(primaryFile.extension.ifBlank { "png" })
+
+                var rawB64 = ""
+                var rawExt = "png"
+                if (entity.rawImagePath.isNotBlank() && entity.rawImagePath != entity.bitmapPath) {
+                    val rawFile = File(entity.rawImagePath)
+                    if (rawFile.exists() && rawFile.isFile && rawFile.length() in 1L..MAX_3D_BACKUP_ASSET_BYTES.toLong()) {
+                        rawB64 = Base64.encodeToString(rawFile.readBytes(), Base64.NO_WRAP)
+                        rawExt = DriveBackupCodec.sanitizeImageExtension(rawFile.extension.ifBlank { "png" })
+                    }
+                }
+
+                var meshB64 = ""
+                if (entity.meshPath.isNotBlank()) {
+                    val meshFile = File(entity.meshPath)
+                    if (meshFile.exists() && meshFile.isFile && meshFile.length() in 1L..MAX_3D_BACKUP_ASSET_BYTES.toLong()) {
+                        meshB64 = Base64.encodeToString(meshFile.readBytes(), Base64.NO_WRAP)
+                    }
+                }
+
+                BackedUp3dArea(
+                    id = DriveBackupCodec.sanitizeFileSegment(entity.id, "area"),
+                    title = entity.title,
+                    viewMode = entity.viewMode,
+                    category = entity.category,
+                    accentArgb = entity.accentArgb,
+                    aspectRatio = entity.aspectRatio,
+                    defaultRotationX = entity.defaultRotationX,
+                    defaultRotationY = entity.defaultRotationY,
+                    isSlab3dDefault = entity.isSlab3dDefault,
+                    createdAt = entity.createdAt,
+                    updatedAt = entity.updatedAt,
+                    geometryType = entity.geometryType,
+                    reliefDepth = entity.reliefDepth,
+                    isolationMode = entity.isolationMode,
+                    primaryImageBase64 = primaryB64,
+                    primaryImageExt = primaryExt,
+                    rawImageBase64 = rawB64,
+                    rawImageExt = rawExt,
+                    meshBase64 = meshB64
+                )
+            }.getOrNull()
+        }
+    }
+
+    /**
+     * Restores backed-up 3D Gadapa areas and Pure 3D models into `filesDir/saved_3d_areas/`
+     * with strict path confinement and returns the Room entities to upsert.
+     */
+    fun restoreFromBackup(
+        context: Context,
+        items: List<BackedUp3dArea>,
+        existingIds: Set<String>,
+        preferCloudOnConflict: Boolean = false
+    ): List<Saved3dAreaEntity> {
+        if (items.isEmpty()) return emptyList()
+        val rootDir = areasRootDir(context)
+        val canonicalRoot = rootDir.canonicalPath + File.separator
+        val metaFile = File(rootDir, METADATA_FILE_NAME)
+        val existingMetaById = readMetadataList(metaFile).associateBy { it.id }.toMutableMap()
+        val restoredEntities = mutableListOf<Saved3dAreaEntity>()
+
+        for (item in items) {
+            val safeId = DriveBackupCodec.sanitizeFileSegment(item.id, "area")
+            if (safeId in existingIds && !preferCloudOnConflict) continue
+
+            val primaryBytes = runCatching { Base64.decode(item.primaryImageBase64, Base64.DEFAULT) }.getOrNull()
+            if (primaryBytes == null || primaryBytes.isEmpty() || primaryBytes.size > MAX_3D_BACKUP_ASSET_BYTES) continue
+
+            val primaryExt = DriveBackupCodec.sanitizeImageExtension(item.primaryImageExt)
+            val isPure3d = item.meshBase64.isNotBlank()
+            val primaryFile = File(rootDir, if (isPure3d) "${safeId}_tex.$primaryExt" else "$safeId.$primaryExt")
+            if (!primaryFile.canonicalPath.startsWith(canonicalRoot)) continue
+            runCatching { primaryFile.writeBytes(primaryBytes) }.onFailure { continue }
+
+            var rawPath = ""
+            if (item.rawImageBase64.isNotBlank()) {
+                val rawBytes = runCatching { Base64.decode(item.rawImageBase64, Base64.DEFAULT) }.getOrNull()
+                if (rawBytes != null && rawBytes.isNotEmpty() && rawBytes.size <= MAX_3D_BACKUP_ASSET_BYTES) {
+                    val rawExt = DriveBackupCodec.sanitizeImageExtension(item.rawImageExt)
+                    val rawFile = File(rootDir, "${safeId}_raw.$rawExt")
+                    if (rawFile.canonicalPath.startsWith(canonicalRoot) && runCatching { rawFile.writeBytes(rawBytes) }.isSuccess) {
+                        rawPath = rawFile.absolutePath
+                    }
+                }
+            }
+
+            var meshPath = ""
+            if (item.meshBase64.isNotBlank()) {
+                val meshBytes = runCatching { Base64.decode(item.meshBase64, Base64.DEFAULT) }.getOrNull()
+                if (meshBytes != null && meshBytes.isNotEmpty() && meshBytes.size <= MAX_3D_BACKUP_ASSET_BYTES) {
+                    val meshFile = File(rootDir, "${safeId}_mesh.bin")
+                    if (meshFile.canonicalPath.startsWith(canonicalRoot) && runCatching { meshFile.writeBytes(meshBytes) }.isSuccess) {
+                        meshPath = meshFile.absolutePath
+                    }
+                }
+            }
+
+            val created = item.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+            val updated = item.updatedAt.takeIf { it > 0L } ?: created
+            val entity = Saved3dAreaEntity(
+                id = safeId,
+                title = item.title.trim().ifBlank { "3D Scan" }.take(44),
+                bitmapPath = primaryFile.absolutePath,
+                viewMode = item.viewMode,
+                category = item.category,
+                accentArgb = item.accentArgb,
+                aspectRatio = item.aspectRatio.coerceIn(0.35f, 4.0f),
+                defaultRotationX = item.defaultRotationX,
+                defaultRotationY = item.defaultRotationY,
+                isSlab3dDefault = item.isSlab3dDefault,
+                createdAt = created,
+                updatedAt = updated,
+                geometryType = item.geometryType,
+                reliefDepth = item.reliefDepth.coerceIn(0f, 1.5f),
+                meshPath = meshPath,
+                rawImagePath = rawPath,
+                isolationMode = item.isolationMode
+            )
+            restoredEntities.add(entity)
+            existingMetaById[safeId] = entity.toMetadata()
+        }
+
+        if (restoredEntities.isNotEmpty()) {
+            writeMetadataList(metaFile, existingMetaById.values.sortedByDescending { it.createdAt })
+        }
+        return restoredEntities
     }
 }

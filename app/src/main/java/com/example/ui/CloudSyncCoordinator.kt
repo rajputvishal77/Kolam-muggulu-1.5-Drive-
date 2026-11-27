@@ -5,7 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import com.example.data.AppSettings
+import com.example.data.ArPhotoStore
 import com.example.data.DriveSessionMetadata
+import com.example.data.Explore3dAreaStore
+import com.example.data.ExploreUploadStore
 import com.example.data.KolamRepository
 import com.example.data.cloud.CloudBackupRepository
 import com.example.data.cloud.CloudSyncMerger
@@ -41,20 +44,27 @@ private enum class PendingDriveAction {
     RESTORE_SETTINGS_ONLY
 }
 
+private data class FullRestoreSummary(
+    val designsAdded: Int,
+    val designsUpdated: Int,
+    val photosAndFilesRestored: Int,
+    val presetsAdded: Int,
+    val settingsRestored: Boolean
+)
+
 /**
  * Coordinates single-file personal Google Drive backup and restore (zero Firebase).
  *
- * Supports both:
- * - **Linked Drive File (SAF)**: Persists a direct read/write URI to a single
- *   `Kolam Studio Backup.json` file chosen in the user's Google Drive app.
- * - **Google Drive OAuth (`drive.file`)**: Direct REST API v3 sync when Android OAuth
- *   SHA-1 is configured for the build.
+ * Backs up ALL user data into strictly ONE `Kolam Studio Backup.json` file:
+ * saved Kolam designs & favorites, taken/imported Explore photos, saved 3D Gadapa/Scan models,
+ * AR photos, saved Dot Presets, and App Settings.
  */
 class CloudSyncCoordinator(
     private val appContext: Context,
     private val localRepository: KolamRepository,
     private val scope: CoroutineScope,
-    private val onEmitMessage: (String) -> Unit
+    private val onEmitMessage: (String) -> Unit,
+    private val onExploreDataRestored: () -> Unit = {}
 ) {
     companion object {
         private const val MODE_LINKED_FILE = "LINKED_FILE"
@@ -307,8 +317,8 @@ class CloudSyncCoordinator(
             )
         }
         if (doc != null) {
-            if (_uiState.value.autoSyncEnabled && doc.designs.isNotEmpty()) {
-                mergeCloudDesignsIntoLocal(doc.designs, preferCloudOnConflict = false)
+            if (_uiState.value.autoSyncEnabled) {
+                restoreFullBackupDocument(doc, includeSettings = false, preferCloudOnConflict = false)
             }
             _uiState.update { current ->
                 current.copy(
@@ -316,6 +326,8 @@ class CloudSyncCoordinator(
                     connectionMode = DriveConnectionMode.LINKED_FILE,
                     cloudDesignCount = doc.designs.size,
                     cloudFavoriteCount = doc.designs.count { it.isFavorite },
+                    cloudPhotoCount = doc.totalBackedUpPhotosAndFiles,
+                    cloudPresetCount = doc.dotPresets.size,
                     hasCloudSettings = doc.settings != null,
                     lastSyncedAtMs = maxOf(current.lastSyncedAtMs, doc.updatedAtMs),
                     lastSyncedDevice = doc.deviceName,
@@ -331,22 +343,13 @@ class CloudSyncCoordinator(
         uri: Uri,
         silent: Boolean
     ): Unit = withContext(Dispatchers.IO) {
-        val allLocal = localRepository.ensureAllDesignsHaveCloudSyncIds()
-        val currentSettings = localRepository.settings.first()
-        val nowMs = System.currentTimeMillis()
         val deviceName = driveRepository.currentDeviceName()
         val state = _uiState.value
-
-        val document = DriveBackupDocument(
-            schemaVersion = DriveBackupDocument.CURRENT_SCHEMA_VERSION,
-            updatedAtMs = nowMs,
-            deviceName = deviceName,
+        val document = buildFullBackupDocument(
             accountEmail = state.user?.email.orEmpty(),
             accountName = state.user?.displayName.orEmpty(),
             autoSyncEnabled = state.autoSyncEnabled,
-            settingsUpdatedAtMs = nowMs,
-            settings = currentSettings,
-            designs = allLocal
+            deviceName = deviceName
         )
 
         val result = driveRepository.writeLinkedBackupFile(appContext, uri, document)
@@ -362,14 +365,19 @@ class CloudSyncCoordinator(
                     backupFileSizeBytes = writeResult.fileMeta.sizeBytes
                 )
             )
-            val designLabel = "${writeResult.uploadedDesignCount} design${if (writeResult.uploadedDesignCount == 1) "" else "s"}"
-            val msg = "Saved $designLabel & settings to ${writeResult.fileMeta.name}"
+            val summaryItems = buildBackupSummaryPhrase(
+                designCount = writeResult.uploadedDesignCount,
+                photoCount = writeResult.uploadedPhotoCount
+            )
+            val msg = "Backed up $summaryItems & settings to ${writeResult.fileMeta.name}"
             _uiState.update {
                 it.copy(
                     isSyncing = false,
                     isSigningIn = false,
                     cloudDesignCount = writeResult.uploadedDesignCount,
                     cloudFavoriteCount = writeResult.uploadedFavoriteCount,
+                    cloudPhotoCount = writeResult.uploadedPhotoCount,
+                    cloudPresetCount = writeResult.uploadedPresetCount,
                     hasCloudSettings = true,
                     lastSyncedAtMs = writeResult.completedAtMs,
                     lastSyncedDevice = deviceName,
@@ -406,21 +414,17 @@ class CloudSyncCoordinator(
             val doc = readResult.document
             val fileMeta = readResult.fileMeta
             if (doc == null) {
-                val msg = "Linked file is empty. Tap Back Up Now to save your Kolam designs into it."
+                val msg = "Linked file is empty. Tap Back Up Now to save all your designs & photos into it."
                 _uiState.update { it.copy(isRestoring = false, isSigningIn = false, statusMessage = msg, errorMessage = null) }
                 onEmitMessage(msg)
                 return@withContext
             }
 
-            val plan = mergeCloudDesignsIntoLocal(
-                cloudDesigns = doc.designs,
+            val summary = restoreFullBackupDocument(
+                doc = doc,
+                includeSettings = includeSettings,
                 preferCloudOnConflict = preferCloudOnConflict
             )
-            var appliedSettings = false
-            if (includeSettings && doc.settings != null) {
-                applyRemoteSettingsLocally(doc.settings)
-                appliedSettings = true
-            }
 
             val nowMs = System.currentTimeMillis()
             localRepository.setLastCloudSyncAtMs(nowMs)
@@ -434,22 +438,20 @@ class CloudSyncCoordinator(
                 )
             }
 
-            val parts = buildList {
-                if (plan.addedCount > 0) add("${plan.addedCount} added")
-                if (plan.updatedCount > 0) add("${plan.updatedCount} updated")
-                if (appliedSettings) add("settings restored")
-            }
-            val summaryMsg = if (parts.isEmpty()) {
-                "Linked & up to date (${doc.designs.size} design${if (doc.designs.size == 1) "" else "s"} in file)"
-            } else {
-                "Restored from Drive file: ${parts.joinToString(" · ")}"
-            }
+            val summaryMsg = formatRestoreMessage(
+                prefix = "Restored from Drive file",
+                upToDatePrefix = "Linked & up to date",
+                doc = doc,
+                summary = summary
+            )
             _uiState.update {
                 it.copy(
                     isRestoring = false,
                     isSigningIn = false,
                     cloudDesignCount = doc.designs.size,
                     cloudFavoriteCount = doc.designs.count { d -> d.isFavorite },
+                    cloudPhotoCount = doc.totalBackedUpPhotosAndFiles,
+                    cloudPresetCount = doc.dotPresets.size,
                     hasCloudSettings = doc.settings != null,
                     lastSyncedAtMs = maxOf(nowMs, doc.updatedAtMs),
                     lastSyncedDevice = doc.deviceName,
@@ -648,6 +650,8 @@ class CloudSyncCoordinator(
                     isRestoring = false,
                     cloudDesignCount = 0,
                     cloudFavoriteCount = 0,
+                    cloudPhotoCount = 0,
+                    cloudPresetCount = 0,
                     hasCloudSettings = false,
                     lastSyncedDevice = "",
                     backupFileId = null,
@@ -824,6 +828,16 @@ class CloudSyncCoordinator(
         scheduleSilentAutoBackup()
     }
 
+    /**
+     * Triggers debounced auto-backup when user adds, edits, or deletes Explore photos,
+     * 3D scans, AR photos, or saved dot presets.
+     */
+    fun onLocalBackupDataChanged() {
+        val state = _uiState.value
+        if (!state.isSignedIn || !state.autoSyncEnabled || applyingRemoteDesigns.get()) return
+        scheduleSilentAutoBackup()
+    }
+
     private fun onLocalSettingsChanged() {
         val state = _uiState.value
         if (!state.isSignedIn || !state.autoSyncEnabled || applyingRemoteSettings.get()) return
@@ -906,12 +920,11 @@ class CloudSyncCoordinator(
         downloadRes.onSuccess { readResult ->
             val remoteDoc = readResult.document
             if (remoteDoc != null) {
-                if (remoteDoc.designs.isNotEmpty()) {
-                    mergeCloudDesignsIntoLocal(remoteDoc.designs, preferCloudOnConflict = false)
-                }
-                if (remoteDoc.settings != null && _uiState.value.autoSyncEnabled) {
-                    applyRemoteSettingsLocally(remoteDoc.settings)
-                }
+                restoreFullBackupDocument(
+                    doc = remoteDoc,
+                    includeSettings = _uiState.value.autoSyncEnabled,
+                    preferCloudOnConflict = false
+                )
             }
 
             val knownId = readResult.fileMeta?.id ?: updatedSession.backupFileId
@@ -959,8 +972,8 @@ class CloudSyncCoordinator(
         }
 
         if (doc != null) {
-            if (_uiState.value.autoSyncEnabled && doc.designs.isNotEmpty()) {
-                mergeCloudDesignsIntoLocal(doc.designs, preferCloudOnConflict = false)
+            if (_uiState.value.autoSyncEnabled) {
+                restoreFullBackupDocument(doc, includeSettings = false, preferCloudOnConflict = false)
             }
             _uiState.update { current ->
                 current.copy(
@@ -969,6 +982,8 @@ class CloudSyncCoordinator(
                     user = fetchedUser ?: current.user,
                     cloudDesignCount = doc.designs.size,
                     cloudFavoriteCount = doc.designs.count { it.isFavorite },
+                    cloudPhotoCount = doc.totalBackedUpPhotosAndFiles,
+                    cloudPresetCount = doc.dotPresets.size,
                     hasCloudSettings = doc.settings != null,
                     lastSyncedAtMs = maxOf(current.lastSyncedAtMs, doc.updatedAtMs),
                     lastSyncedDevice = doc.deviceName,
@@ -988,22 +1003,13 @@ class CloudSyncCoordinator(
         connectedUserBanner: String? = null,
         allowRetryOnUnauthorized: Boolean = true
     ): Unit = withContext(Dispatchers.IO) {
-        val allLocal = localRepository.ensureAllDesignsHaveCloudSyncIds()
-        val currentSettings = localRepository.settings.first()
-        val nowMs = System.currentTimeMillis()
         val currentState = _uiState.value
         val deviceName = driveRepository.currentDeviceName()
-
-        val document = DriveBackupDocument(
-            schemaVersion = DriveBackupDocument.CURRENT_SCHEMA_VERSION,
-            updatedAtMs = nowMs,
-            deviceName = deviceName,
+        val document = buildFullBackupDocument(
             accountEmail = currentState.user?.email.orEmpty(),
             accountName = currentState.user?.displayName.orEmpty(),
             autoSyncEnabled = currentState.autoSyncEnabled,
-            settingsUpdatedAtMs = nowMs,
-            settings = currentSettings,
-            designs = allLocal
+            deviceName = deviceName
         )
 
         val knownId = overrideKnownFileId
@@ -1032,17 +1038,22 @@ class CloudSyncCoordinator(
                 )
             )
 
-            val designLabel = "${writeResult.uploadedDesignCount} design${if (writeResult.uploadedDesignCount == 1) "" else "s"}"
+            val summaryItems = buildBackupSummaryPhrase(
+                designCount = writeResult.uploadedDesignCount,
+                photoCount = writeResult.uploadedPhotoCount
+            )
             val statusMsg = if (!connectedUserBanner.isNullOrBlank()) {
-                "Connected to $connectedUserBanner · Saved $designLabel to your Drive"
+                "Connected to $connectedUserBanner · Saved $summaryItems to your Drive"
             } else {
-                "Saved $designLabel & settings to your single Drive backup"
+                "Backed up $summaryItems & settings to your single Drive file"
             }
             _uiState.update {
                 it.copy(
                     isSyncing = false,
                     cloudDesignCount = writeResult.uploadedDesignCount,
                     cloudFavoriteCount = writeResult.uploadedFavoriteCount,
+                    cloudPhotoCount = writeResult.uploadedPhotoCount,
+                    cloudPresetCount = writeResult.uploadedPresetCount,
                     hasCloudSettings = true,
                     lastSyncedAtMs = writeResult.completedAtMs,
                     lastSyncedDevice = deviceName,
@@ -1103,15 +1114,11 @@ class CloudSyncCoordinator(
                 return@withContext
             }
 
-            val plan = mergeCloudDesignsIntoLocal(
-                cloudDesigns = doc.designs,
+            val summary = restoreFullBackupDocument(
+                doc = doc,
+                includeSettings = includeSettings,
                 preferCloudOnConflict = preferCloudOnConflict
             )
-            var appliedSettings = false
-            if (includeSettings && doc.settings != null) {
-                applyRemoteSettingsLocally(doc.settings)
-                appliedSettings = true
-            }
 
             val nowMs = System.currentTimeMillis()
             localRepository.setLastCloudSyncAtMs(nowMs)
@@ -1126,21 +1133,19 @@ class CloudSyncCoordinator(
                 )
             }
 
-            val parts = buildList {
-                if (plan.addedCount > 0) add("${plan.addedCount} added")
-                if (plan.updatedCount > 0) add("${plan.updatedCount} updated")
-                if (appliedSettings) add("settings restored")
-            }
-            val summaryMsg = if (parts.isEmpty()) {
-                "Already up to date (${doc.designs.size} design${if (doc.designs.size == 1) "" else "s"} in Drive)"
-            } else {
-                "Restored from your Google Drive: ${parts.joinToString(" · ")}"
-            }
+            val summaryMsg = formatRestoreMessage(
+                prefix = "Restored from your Google Drive",
+                upToDatePrefix = "Already up to date",
+                doc = doc,
+                summary = summary
+            )
             _uiState.update {
                 it.copy(
                     isRestoring = false,
                     cloudDesignCount = doc.designs.size,
                     cloudFavoriteCount = doc.designs.count { d -> d.isFavorite },
+                    cloudPhotoCount = doc.totalBackedUpPhotosAndFiles,
+                    cloudPresetCount = doc.dotPresets.size,
                     hasCloudSettings = doc.settings != null,
                     lastSyncedAtMs = maxOf(nowMs, doc.updatedAtMs),
                     lastSyncedDevice = doc.deviceName,
@@ -1279,24 +1284,155 @@ class CloudSyncCoordinator(
         tokenAcquiredAtMs = 0L
     }
 
-    private suspend fun mergeCloudDesignsIntoLocal(
-        cloudDesigns: List<KolamDesign>,
+    private suspend fun buildFullBackupDocument(
+        accountEmail: String,
+        accountName: String,
+        autoSyncEnabled: Boolean,
+        deviceName: String
+    ): DriveBackupDocument = withContext(Dispatchers.IO) {
+        val nowMs = System.currentTimeMillis()
+        val allDesigns = localRepository.ensureAllDesignsHaveCloudSyncIds()
+        val currentSettings = localRepository.settings.first()
+        val dotPresets = localRepository.getAllDotPresetsOnce()
+        val exploreUploads = ExploreUploadStore.exportAllForBackup(appContext)
+        val areaEntities = localRepository.getAllSaved3dAreaEntitiesOnce()
+        val saved3dAreas = Explore3dAreaStore.exportEntitiesForBackup(areaEntities)
+        val arPhotos = ArPhotoStore.exportAllForBackup(appContext)
+
+        DriveBackupDocument(
+            schemaVersion = DriveBackupDocument.CURRENT_SCHEMA_VERSION,
+            updatedAtMs = nowMs,
+            deviceName = deviceName,
+            accountEmail = accountEmail,
+            accountName = accountName,
+            autoSyncEnabled = autoSyncEnabled,
+            settingsUpdatedAtMs = nowMs,
+            settings = currentSettings,
+            designs = allDesigns,
+            dotPresets = dotPresets,
+            exploreUploads = exploreUploads,
+            saved3dAreas = saved3dAreas,
+            arPhotos = arPhotos
+        )
+    }
+
+    private suspend fun restoreFullBackupDocument(
+        doc: DriveBackupDocument,
+        includeSettings: Boolean,
         preferCloudOnConflict: Boolean
-    ) = withContext(Dispatchers.IO) {
+    ): FullRestoreSummary = withContext(Dispatchers.IO) {
         applyingRemoteDesigns.set(true)
+        var designsAdded = 0
+        var designsUpdated = 0
+        var photosRestored = 0
+        var presetsAdded = 0
+        var appliedSettings = false
+        var exploreChanged = false
+
         try {
-            val local = localRepository.ensureAllDesignsHaveCloudSyncIds()
-            val plan = CloudSyncMerger.planMerge(
-                localDesigns = local,
-                cloudDesigns = cloudDesigns,
-                preferCloudOnConflict = preferCloudOnConflict
-            )
-            for (design in plan.designsToUpsertLocally) {
-                localRepository.upsertRestoredDesign(design)
+            if (doc.designs.isNotEmpty()) {
+                val local = localRepository.ensureAllDesignsHaveCloudSyncIds()
+                val plan = CloudSyncMerger.planMerge(
+                    localDesigns = local,
+                    cloudDesigns = doc.designs,
+                    preferCloudOnConflict = preferCloudOnConflict
+                )
+                for (design in plan.designsToUpsertLocally) {
+                    localRepository.upsertRestoredDesign(design)
+                }
+                designsAdded = plan.addedCount
+                designsUpdated = plan.updatedCount
             }
-            plan
+
+            if (doc.dotPresets.isNotEmpty()) {
+                presetsAdded = localRepository.mergeRestoredDotPresets(doc.dotPresets)
+            }
+
+            if (doc.exploreUploads.isNotEmpty()) {
+                val restoredUploads = ExploreUploadStore.restoreFromBackup(
+                    context = appContext,
+                    items = doc.exploreUploads,
+                    preferCloudOnConflict = preferCloudOnConflict
+                )
+                if (restoredUploads > 0) {
+                    photosRestored += restoredUploads
+                    exploreChanged = true
+                }
+            }
+
+            if (doc.saved3dAreas.isNotEmpty()) {
+                val existingIds = localRepository.getAllSaved3dAreaEntitiesOnce().mapTo(HashSet()) { it.id }
+                val restoredAreas = Explore3dAreaStore.restoreFromBackup(
+                    context = appContext,
+                    items = doc.saved3dAreas,
+                    existingIds = existingIds,
+                    preferCloudOnConflict = preferCloudOnConflict
+                )
+                for (entity in restoredAreas) {
+                    localRepository.save3dAreaEntity(entity)
+                }
+                if (restoredAreas.isNotEmpty()) {
+                    photosRestored += restoredAreas.size
+                    exploreChanged = true
+                }
+            }
+
+            if (doc.arPhotos.isNotEmpty()) {
+                photosRestored += ArPhotoStore.restoreFromBackup(appContext, doc.arPhotos)
+            }
         } finally {
             applyingRemoteDesigns.set(false)
+        }
+
+        if (includeSettings && doc.settings != null) {
+            applyRemoteSettingsLocally(doc.settings)
+            appliedSettings = true
+        }
+
+        if (exploreChanged) {
+            onExploreDataRestored()
+        }
+
+        FullRestoreSummary(
+            designsAdded = designsAdded,
+            designsUpdated = designsUpdated,
+            photosAndFilesRestored = photosRestored,
+            presetsAdded = presetsAdded,
+            settingsRestored = appliedSettings
+        )
+    }
+
+    private fun buildBackupSummaryPhrase(designCount: Int, photoCount: Int): String {
+        val designLabel = "$designCount design${if (designCount == 1) "" else "s"}"
+        return if (photoCount > 0) {
+            val photoLabel = "$photoCount photo${if (photoCount == 1) "" else "s"} & file${if (photoCount == 1) "" else "s"}"
+            "$designLabel, $photoLabel"
+        } else {
+            designLabel
+        }
+    }
+
+    private fun formatRestoreMessage(
+        prefix: String,
+        upToDatePrefix: String,
+        doc: DriveBackupDocument,
+        summary: FullRestoreSummary
+    ): String {
+        val parts = buildList {
+            if (summary.designsAdded > 0) add("${summary.designsAdded} design${if (summary.designsAdded == 1) "" else "s"} added")
+            if (summary.designsUpdated > 0) add("${summary.designsUpdated} updated")
+            if (summary.photosAndFilesRestored > 0) {
+                add("${summary.photosAndFilesRestored} photo${if (summary.photosAndFilesRestored == 1) "" else "s"}/file${if (summary.photosAndFilesRestored == 1) "" else "s"}")
+            }
+            if (summary.presetsAdded > 0) add("${summary.presetsAdded} dot grid${if (summary.presetsAdded == 1) "" else "s"}")
+            if (summary.settingsRestored) add("settings restored")
+        }
+        return if (parts.isEmpty()) {
+            val photoCount = doc.totalBackedUpPhotosAndFiles
+            val detail = buildBackupSummaryPhrase(doc.designs.size, photoCount)
+            "$upToDatePrefix ($detail in Drive)"
+        } else {
+            "$prefix: ${parts.joinToString(" · ")}"
         }
     }
 

@@ -39,16 +39,16 @@ class CloudBackupRepository(
         const val APP_PROPERTY_KEY = "kolamStudioBackup"
         const val APP_PROPERTY_VALUE = "primary"
 
-        private const val MAX_READ_BYTES = 15 * 1024 * 1024 // 15 MB safety cap
+        private const val MAX_READ_BYTES = 80 * 1024 * 1024 // 80 MB safety cap for photo-inclusive backups
         private const val DRIVE_ABOUT_URL = "https://www.googleapis.com/drive/v3/about"
         private const val DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files"
         private const val DRIVE_UPLOAD_FILES_URL = "https://www.googleapis.com/upload/drive/v3/files"
         private val SAFE_DRIVE_FILE_ID_REGEX = Regex("^[a-zA-Z0-9_-]{8,160}$")
 
         private fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(25, TimeUnit.SECONDS)
+            .connectTimeout(25, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
             .build()
     }
 
@@ -125,6 +125,8 @@ class CloudBackupRepository(
                         fileMeta = fileMeta,
                         uploadedDesignCount = document.designs.size,
                         uploadedFavoriteCount = document.designs.count { it.isFavorite },
+                        uploadedPhotoCount = document.totalBackedUpPhotosAndFiles,
+                        uploadedPresetCount = document.dotPresets.size,
                         completedAtMs = document.updatedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
                     )
                 )
@@ -298,6 +300,8 @@ class CloudBackupRepository(
                         fileMeta = writtenMeta,
                         uploadedDesignCount = document.designs.size,
                         uploadedFavoriteCount = document.designs.count { it.isFavorite },
+                        uploadedPhotoCount = document.totalBackedUpPhotosAndFiles,
+                        uploadedPresetCount = document.dotPresets.size,
                         completedAtMs = document.updatedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
                         removedDuplicateCount = removedDuplicates
                     )

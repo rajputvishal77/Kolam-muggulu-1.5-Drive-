@@ -67,6 +67,7 @@ import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ElevatedAssistChip
@@ -935,8 +936,8 @@ fun ExploreKolamSection(
                             ) {
                                 Text(
                                     text = when {
-                                        showAllTraditional -> "All Designs"
-                                        selectedCategory == ExploreCategory.ALL -> "Explore Library"
+                                        showAllTraditional -> "All My Photos"
+                                        selectedCategory == ExploreCategory.ALL -> "My Explore Gallery"
                                         selectedCategory == ExploreCategory.IMPORTED -> "Your Scans & Imports"
                                         else -> "${selectedCategory.label} Collection"
                                     },
@@ -1011,18 +1012,20 @@ fun ExploreKolamSection(
                     ) {
                         M3EmptyStateCard(
                             icon = if (normalizedQuery.isNotEmpty()) Icons.Rounded.Search else Icons.Rounded.PhotoLibrary,
-                            title = if (normalizedQuery.isNotEmpty()) {
-                                "No designs matching \"${searchQuery.trim()}\""
-                            } else {
-                                "No ${selectedCategory.label} designs yet"
+                            title = when {
+                                normalizedQuery.isNotEmpty() -> "No photos matching \"${searchQuery.trim()}\""
+                                selectedCategory != ExploreCategory.ALL -> "No ${selectedCategory.label} photos yet"
+                                else -> "Your Explore gallery is empty"
                             },
-                            subtitle = if (normalizedQuery.isNotEmpty()) {
-                                "Try another Kolam name, Pulli grid size, or reset your search filters."
-                            } else {
-                                "Scan a pure 3D model, take a photo, or import from Google Photos."
+                            subtitle = when {
+                                normalizedQuery.isNotEmpty() -> "Try another name or reset your search filters."
+                                else -> "Take a photo with your camera, pick from Google Photos, or import Phone Files using the buttons below or the + menu."
                             },
                             action = {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
                                     if (hasActiveFilters) {
                                         FilledTonalButton(
                                             onClick = {
@@ -1044,20 +1047,37 @@ fun ExploreKolamSection(
                                             Text("Reset Filters", style = MaterialTheme.typography.labelLargeEmphasized)
                                         }
                                     }
-                                    FilledTonalButton(
-                                        onClick = { fabMenuExpanded = true },
-                                        shapes = ButtonDefaults.shapes(),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("explore_empty_import_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.UploadFile,
-                                            contentDescription = "Import or scan design",
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Scan or Import", style = MaterialTheme.typography.labelLargeEmphasized)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Button(
+                                            onClick = launchCameraCapture,
+                                            shapes = ButtonDefaults.shapes(),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("explore_empty_take_photo_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CameraAlt,
+                                                contentDescription = "Take Photo",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Take Photo", style = MaterialTheme.typography.labelLargeEmphasized)
+                                        }
+                                        FilledTonalButton(
+                                            onClick = launchAlbumPicker,
+                                            shapes = ButtonDefaults.shapes(),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("explore_empty_import_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PhotoLibrary,
+                                                contentDescription = "Import from Google Photos",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Add Photos", style = MaterialTheme.typography.labelLargeEmphasized)
+                                        }
                                     }
                                 }
                             }

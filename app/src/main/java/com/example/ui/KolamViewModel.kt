@@ -338,7 +338,7 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
     private val _showLookAndFeelSheet = MutableStateFlow(false)
     val showLookAndFeelSheet: StateFlow<Boolean> = _showLookAndFeelSheet.asStateFlow()
 
-    private var curatedExploreEntries: List<ExploreKolamEntry> = emptyList()
+    private var exploreInitialized = false
     private val _uploadedExploreEntries = MutableStateFlow<List<ExploreKolamEntry>>(emptyList())
     val uploadedExploreEntries: StateFlow<List<ExploreKolamEntry>> = _uploadedExploreEntries.asStateFlow()
 
@@ -361,7 +361,8 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
         appContext = application.applicationContext,
         localRepository = repository,
         scope = viewModelScope,
-        onEmitMessage = { msg -> emitMessage(msg) }
+        onEmitMessage = { msg -> emitMessage(msg) },
+        onExploreDataRestored = { refreshExploreUploadsFromDisk() }
     )
     val cloudSyncState: StateFlow<CloudSyncUiState> = cloudSync.uiState
 
@@ -375,7 +376,7 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
             saved3dAreasObserverStarted = true
             viewModelScope.launch {
                 repository.allSaved3dAreas.collect { roomAreas ->
-                    if (curatedExploreEntries.isNotEmpty()) {
+                    if (exploreInitialized) {
                         val non3dUploads = _uploadedExploreEntries.value.filterNot {
                             it.is3dGadapaArea || it.isPure3dModel
                         }
@@ -383,12 +384,12 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
                             .distinctBy { it.id }
                             .sortedByDescending { it.createdAtMs }
                         _uploadedExploreEntries.value = mergedUploads
-                        _exploreEntries.value = (mergedUploads + curatedExploreEntries).distinctBy { it.id }
+                        _exploreEntries.value = mergedUploads
                     }
                 }
             }
         }
-        if (curatedExploreEntries.isNotEmpty() || _exploreLoading.value) return
+        if (exploreInitialized || _exploreLoading.value) return
         _exploreLoading.value = true
         viewModelScope.launch {
             val uploads = withContext(Dispatchers.IO) {
@@ -398,13 +399,25 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
                     .distinctBy { it.id }
                     .sortedByDescending { it.createdAtMs }
             }
-            val built = withContext(Dispatchers.Default) {
-                ExploreKolamCatalog.buildCuratedGallery()
-            }
-            curatedExploreEntries = built
+            exploreInitialized = true
             _uploadedExploreEntries.value = uploads
-            _exploreEntries.value = (uploads + built).distinctBy { it.id }
+            _exploreEntries.value = uploads
             _exploreLoading.value = false
+        }
+    }
+
+    fun refreshExploreUploadsFromDisk() {
+        viewModelScope.launch {
+            val uploads = withContext(Dispatchers.IO) {
+                val fileUploads = ExploreUploadStore.loadUploads(getApplication())
+                val area3dEntries = repository.getSaved3dAreasOnce()
+                (area3dEntries + fileUploads)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.createdAtMs }
+            }
+            exploreInitialized = true
+            _uploadedExploreEntries.value = uploads
+            _exploreEntries.value = uploads
         }
     }
 
@@ -529,7 +542,8 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
                 hapticDoubleClick()
                 val nextUploads = listOf(added) + _uploadedExploreEntries.value.filterNot { it.id == added.id }
                 _uploadedExploreEntries.value = nextUploads
-                _exploreEntries.value = nextUploads + curatedExploreEntries
+                _exploreEntries.value = nextUploads
+                cloudSync.onLocalBackupDataChanged()
                 emitMessage("Saved \"${added.title}\" (3D ${geometryType.label}) to Explore")
                 onFinished(true)
             }.onFailure { err ->
@@ -576,7 +590,8 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
                 val nextUploads = (listOf(added) + _uploadedExploreEntries.value.filterNot { it.id == added.id })
                     .distinctBy { it.id }
                 _uploadedExploreEntries.value = nextUploads
-                _exploreEntries.value = (nextUploads + curatedExploreEntries).distinctBy { it.id }
+                _exploreEntries.value = nextUploads
+                cloudSync.onLocalBackupDataChanged()
                 emitMessage("Saved 3D model \"${added.title}\" to Explore")
                 onFinished(true)
             }.onFailure { err ->
@@ -617,7 +632,8 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
                 hapticDoubleClick()
                 val nextUploads = listOf(added) + _uploadedExploreEntries.value.filterNot { it.id == added.id }
                 _uploadedExploreEntries.value = nextUploads
-                _exploreEntries.value = nextUploads + curatedExploreEntries
+                _exploreEntries.value = nextUploads
+                cloudSync.onLocalBackupDataChanged()
                 emitMessage("Added \"${added.title}\" to ${added.category.label}")
                 onFinished(true)
             }.onFailure { err ->
@@ -652,7 +668,8 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
                 val addedIds = addedList.mapTo(HashSet()) { it.id }
                 val nextUploads = addedList + _uploadedExploreEntries.value.filterNot { it.id in addedIds }
                 _uploadedExploreEntries.value = nextUploads
-                _exploreEntries.value = nextUploads + curatedExploreEntries
+                _exploreEntries.value = nextUploads
+                cloudSync.onLocalBackupDataChanged()
                 val countLabel = if (addedList.size == 1) "1 photo" else "${addedList.size} photos"
                 emitMessage("Added $countLabel from ${sourceType.label} to ${category.label}")
                 onFinished(true)
@@ -679,7 +696,8 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
             if (removed) {
                 val nextUploads = _uploadedExploreEntries.value.filterNot { it.id == entry.id }
                 _uploadedExploreEntries.value = nextUploads
-                _exploreEntries.value = nextUploads + curatedExploreEntries
+                _exploreEntries.value = nextUploads
+                cloudSync.onLocalBackupDataChanged()
                 emitMessage("Deleted \"${entry.title}\"")
             } else {
                 emitMessage("Could not delete \"${entry.title}\"")
@@ -719,7 +737,8 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
                     listOf(updated) + _uploadedExploreEntries.value
                 }
                 _uploadedExploreEntries.value = nextUploads
-                _exploreEntries.value = nextUploads + curatedExploreEntries
+                _exploreEntries.value = nextUploads
+                cloudSync.onLocalBackupDataChanged()
                 emitMessage(
                     if (replaced) "Updated \"${updated.title}\""
                     else "Saved edited copy \"${updated.title}\""
@@ -753,7 +772,8 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
                 hapticDoubleClick()
                 val nextUploads = listOf(added) + _uploadedExploreEntries.value.filterNot { it.id == added.id }
                 _uploadedExploreEntries.value = nextUploads
-                _exploreEntries.value = nextUploads + curatedExploreEntries
+                _exploreEntries.value = nextUploads
+                cloudSync.onLocalBackupDataChanged()
                 emitMessage("Saved \"${added.title}\" to Explore")
                 onFinished(added)
             }.onFailure { err ->
@@ -1751,6 +1771,7 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
                 createdAt = System.currentTimeMillis()
             )
             repository.saveDotPreset(preset)
+            cloudSync.onLocalBackupDataChanged()
             emitMessage("Saved dot grid \"$cleanName\"")
         }
     }
@@ -1771,6 +1792,7 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
         hapticHeavy()
         viewModelScope.launch(Dispatchers.IO) {
             repository.deleteDotPreset(preset.id)
+            cloudSync.onLocalBackupDataChanged()
             emitMessage("Deleted saved dot grid \"${preset.name}\"")
         }
     }
@@ -3113,6 +3135,7 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
                 ArPhotoStore.copyImageToArPhotos(getApplication(), uri)
             }
             copied.onSuccess { photo ->
+                cloudSync.onLocalBackupDataChanged()
                 val baseDesign = _activeDesign.value.copy(
                     id = 0L,
                     name = photo.displayName,

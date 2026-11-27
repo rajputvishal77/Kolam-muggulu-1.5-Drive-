@@ -9,8 +9,11 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import android.util.Base64
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import com.example.data.cloud.BackedUpExploreUpload
+import com.example.data.cloud.DriveBackupCodec
 import com.example.engine.ExploreCategory
 import com.example.engine.ExploreKolamEntry
 import com.example.engine.ExploreUploadSource
@@ -835,5 +838,181 @@ object ExploreUploadStore {
             target.writeText(arr.toString(), Charsets.UTF_8)
             tmp.delete()
         }
+    }
+
+    private const val MAX_BACKUP_FILE_BYTES = 6 * 1024 * 1024
+    private const val RECOMPRESS_THRESHOLD_BYTES = 1_400_000
+
+    /**
+     * Exports all taken/imported Explore photos and uploaded Kolam pattern files
+     * into self-contained payloads for the single-file Google Drive backup.
+     */
+    fun exportAllForBackup(context: Context): List<BackedUpExploreUpload> {
+        val uploads = loadUploads(context)
+        return uploads.mapNotNull { entry ->
+            runCatching {
+                val imgFile = entry.localImagePath?.let { File(it) }?.takeIf { it.exists() && it.isFile }
+                val rawFile = entry.localFilePath?.let { File(it) }?.takeIf { it.exists() && it.isFile }
+
+                var imageB64 = ""
+                var imageExt = "jpg"
+                var fileText = ""
+
+                if (imgFile != null) {
+                    val encodedPair = encodeImageFileForBackup(imgFile)
+                    if (encodedPair != null) {
+                        imageB64 = encodedPair.first
+                        imageExt = encodedPair.second
+                    }
+                } else if (rawFile != null && rawFile.length() in 1L..MAX_TEXT_BYTES.toLong()) {
+                    fileText = rawFile.readText(Charsets.UTF_8)
+                }
+
+                if (imageB64.isBlank() && fileText.isBlank()) return@runCatching null
+
+                BackedUpExploreUpload(
+                    id = DriveBackupCodec.sanitizeFileSegment(entry.id, "explore_upload"),
+                    title = entry.title,
+                    subtitle = entry.subtitle,
+                    category = entry.category.name,
+                    complexityLabel = entry.complexityLabel,
+                    accentArgb = entry.cardAccentColor.toArgb().toLong(),
+                    sourceType = entry.sourceType.name,
+                    createdAtMs = entry.createdAtMs,
+                    designJson = KolamJsonCodec.toShareJson(entry.design),
+                    imageBase64 = imageB64,
+                    imageExtension = imageExt,
+                    fileTextContent = fileText
+                )
+            }.getOrNull()
+        }
+    }
+
+    /**
+     * Restores backed-up Explore photos and files into `filesDir/explore_uploads/` with strict
+     * path confinement and merges them into `index.json` without duplicating existing items.
+     */
+    fun restoreFromBackup(
+        context: Context,
+        items: List<BackedUpExploreUpload>,
+        preferCloudOnConflict: Boolean = false
+    ): Int {
+        if (items.isEmpty()) return 0
+        val dir = uploadsDir(context)
+        val canonicalRoot = dir.canonicalPath + File.separator
+        val existing = loadUploads(context).toMutableList()
+        val existingById = existing.associateBy { it.id }.toMutableMap()
+        var restoredCount = 0
+
+        for (item in items) {
+            val safeId = DriveBackupCodec.sanitizeFileSegment(item.id, "explore_upload")
+            val alreadyExists = existingById[safeId]
+            if (alreadyExists != null && !preferCloudOnConflict) {
+                continue
+            }
+
+            val savedFile: File
+            val savedImagePath: String?
+
+            if (item.imageBase64.isNotBlank()) {
+                val bytes = runCatching { Base64.decode(item.imageBase64, Base64.DEFAULT) }.getOrNull()
+                if (bytes == null || bytes.isEmpty() || bytes.size > MAX_BACKUP_FILE_BYTES) continue
+                val ext = DriveBackupCodec.sanitizeImageExtension(item.imageExtension)
+                val dest = File(dir, "$safeId.$ext")
+                if (!dest.canonicalPath.startsWith(canonicalRoot)) continue
+                runCatching { dest.writeBytes(bytes) }.onFailure { continue }
+                savedFile = dest
+                savedImagePath = dest.absolutePath
+            } else if (item.fileTextContent.isNotBlank()) {
+                val dest = File(dir, "$safeId.json")
+                if (!dest.canonicalPath.startsWith(canonicalRoot)) continue
+                runCatching { dest.writeText(item.fileTextContent, Charsets.UTF_8) }.onFailure { continue }
+                savedFile = dest
+                savedImagePath = null
+            } else {
+                continue
+            }
+
+            val category = ExploreCategory.fromStorageKey(item.category)
+            val sourceType = ExploreUploadSource.fromStorageKey(item.sourceType)
+            val parsedDesign = item.designJson.takeIf { it.isNotBlank() }
+                ?.let { KolamJsonCodec.parseImportPayload(it) }
+                ?.copy(name = item.title)
+                ?: synthesizeDesignForCategory(
+                    title = item.title,
+                    category = category,
+                    seed = safeId.hashCode().toLong(),
+                    now = item.createdAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                )
+
+            val restoredEntry = ExploreKolamEntry(
+                id = safeId,
+                title = item.title.trim().ifBlank { "Uploaded Photo" }.take(44),
+                subtitle = item.subtitle.ifBlank { "${sourceType.label} · ${category.label} Photo" },
+                category = category,
+                complexityLabel = item.complexityLabel.ifBlank { if (savedImagePath != null) "Photo" else "Imported" },
+                cardAccentColor = Color(item.accentArgb.toInt()),
+                isFeatured = false,
+                isNewAndComplex = false,
+                design = parsedDesign,
+                isUserUploaded = true,
+                localFilePath = savedFile.absolutePath,
+                localImagePath = savedImagePath,
+                sourceType = sourceType,
+                createdAtMs = item.createdAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+            )
+            existingById[safeId] = restoredEntry
+            restoredCount++
+        }
+
+        if (restoredCount > 0) {
+            val merged = existingById.values.sortedByDescending { it.createdAtMs }
+            persistIndex(context, merged)
+        }
+        return restoredCount
+    }
+
+    private fun encodeImageFileForBackup(file: File): Pair<String, String>? {
+        val len = file.length()
+        if (len <= 0L) return null
+        val fileExt = DriveBackupCodec.sanitizeImageExtension(file.extension.ifBlank { "png" })
+        if (len <= RECOMPRESS_THRESHOLD_BYTES) {
+            val rawBytes = runCatching { file.readBytes() }.getOrNull() ?: return null
+            if (rawBytes.isEmpty()) return null
+            val detectedExt = if (rawBytes.size >= 4 &&
+                rawBytes[0] == 0x89.toByte() &&
+                rawBytes[1] == 0x50.toByte() &&
+                rawBytes[2] == 0x4E.toByte() &&
+                rawBytes[3] == 0x47.toByte()
+            ) "png" else if (rawBytes.size >= 2 &&
+                rawBytes[0] == 0xFF.toByte() &&
+                rawBytes[1] == 0xD8.toByte()
+            ) "jpg" else fileExt
+            return Base64.encodeToString(rawBytes, Base64.NO_WRAP) to detectedExt
+        }
+        // Re-compress very large raw PNG/photo files cleanly so single-file Drive sync stays fast
+        val bmp = decodeSampledBitmapFromFile(file.absolutePath, MAX_IMAGE_DIM_PX)
+        if (bmp != null) {
+            return try {
+                val out = ByteArrayOutputStream()
+                val usePng = bmp.hasAlpha()
+                val fmt = if (usePng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+                val q = if (usePng) 100 else 86
+                bmp.compress(fmt, q, out)
+                val compressed = out.toByteArray()
+                if (compressed.isEmpty() || compressed.size > MAX_BACKUP_FILE_BYTES) {
+                    null
+                } else {
+                    Base64.encodeToString(compressed, Base64.NO_WRAP) to (if (usePng) "png" else "jpg")
+                }
+            } finally {
+                bmp.recycle()
+            }
+        }
+        if (len <= MAX_BACKUP_FILE_BYTES) {
+            val rawBytes = runCatching { file.readBytes() }.getOrNull() ?: return null
+            return Base64.encodeToString(rawBytes, Base64.NO_WRAP) to fileExt
+        }
+        return null
     }
 }

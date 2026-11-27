@@ -4,6 +4,7 @@ import android.content.IntentSender
 import com.example.data.AppSettings
 import com.example.data.HomeStartTab
 import com.example.engine.DotCoord
+import com.example.engine.DotPreset
 import com.example.engine.DotShape
 import com.example.engine.FloorAlignmentMode
 import com.example.engine.FloorScaleUnit
@@ -53,6 +54,49 @@ data class CanonicalDriveSelection(
     val duplicateIdsToDelete: List<String>
 )
 
+data class BackedUpExploreUpload(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val category: String,
+    val complexityLabel: String,
+    val accentArgb: Long,
+    val sourceType: String,
+    val createdAtMs: Long,
+    val designJson: String = "",
+    val imageBase64: String = "",
+    val imageExtension: String = "jpg",
+    val fileTextContent: String = ""
+)
+
+data class BackedUp3dArea(
+    val id: String,
+    val title: String,
+    val viewMode: String,
+    val category: String,
+    val accentArgb: Long,
+    val aspectRatio: Float = 1.6f,
+    val defaultRotationX: Float = 32f,
+    val defaultRotationY: Float = -26f,
+    val isSlab3dDefault: Boolean = true,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
+    val geometryType: String = "THRESHOLD_SLAB",
+    val reliefDepth: Float = 0.75f,
+    val isolationMode: String = "FLOATING_OBJECT",
+    val primaryImageBase64: String = "",
+    val primaryImageExt: String = "png",
+    val rawImageBase64: String = "",
+    val rawImageExt: String = "png",
+    val meshBase64: String = ""
+)
+
+data class BackedUpArPhoto(
+    val fileName: String,
+    val imageBase64: String,
+    val lastModifiedMs: Long = 0L
+)
+
 data class DriveBackupDocument(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val appName: String = "Kolam Muggulu",
@@ -63,10 +107,17 @@ data class DriveBackupDocument(
     val autoSyncEnabled: Boolean = true,
     val settingsUpdatedAtMs: Long = 0L,
     val settings: AppSettings? = null,
-    val designs: List<KolamDesign> = emptyList()
+    val designs: List<KolamDesign> = emptyList(),
+    val dotPresets: List<DotPreset> = emptyList(),
+    val exploreUploads: List<BackedUpExploreUpload> = emptyList(),
+    val saved3dAreas: List<BackedUp3dArea> = emptyList(),
+    val arPhotos: List<BackedUpArPhoto> = emptyList()
 ) {
+    val totalBackedUpPhotosAndFiles: Int
+        get() = exploreUploads.size + saved3dAreas.size + arPhotos.size
+
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION = 2
     }
 }
 
@@ -74,6 +125,8 @@ data class DriveBackupWriteResult(
     val fileMeta: DriveBackupFileMeta,
     val uploadedDesignCount: Int,
     val uploadedFavoriteCount: Int,
+    val uploadedPhotoCount: Int = 0,
+    val uploadedPresetCount: Int = 0,
     val completedAtMs: Long,
     val removedDuplicateCount: Int = 0
 )
@@ -93,6 +146,8 @@ data class CloudSyncUiState(
     val isRestoring: Boolean = false,
     val cloudDesignCount: Int = 0,
     val cloudFavoriteCount: Int = 0,
+    val cloudPhotoCount: Int = 0,
+    val cloudPresetCount: Int = 0,
     val hasCloudSettings: Boolean = false,
     val lastSyncedAtMs: Long = 0L,
     val lastSyncedDevice: String = "",
@@ -140,12 +195,19 @@ fun userFriendlyCloudErrorMessage(throwable: Throwable): String {
 object DriveBackupCodec {
 
     private const val MAX_DESIGNS = 500
+    private const val MAX_DOT_PRESETS = 200
+    private const val MAX_EXPLORE_UPLOADS = 150
+    private const val MAX_SAVED_3D_AREAS = 80
+    private const val MAX_AR_PHOTOS = 60
+    private const val MAX_SINGLE_BINARY_B64_CHARS = 8 * 1024 * 1024
+    private const val MAX_TEXT_FILE_CHARS = 2 * 1024 * 1024
     private const val MAX_DOTS = 1000
     private const val MAX_GATES = 2500
     private const val MAX_STROKES = 300
     private const val MAX_STROKE_POINTS = 600
     private const val MAX_OFFSETS = 1500
     private val SAFE_SYNC_ID_REGEX = Regex("^[a-zA-Z0-9_-]{1,128}$")
+    private val SAFE_FILE_SEGMENT_REGEX = Regex("^[a-zA-Z0-9_-]{1,96}$")
 
     fun sanitizeSyncId(raw: String, fallbackPrefix: String = "design"): String {
         val cleaned = raw.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").take(120)
@@ -154,6 +216,31 @@ object DriveBackupCodec {
         } else {
             "${fallbackPrefix}_${System.currentTimeMillis()}"
         }
+    }
+
+    fun sanitizeFileSegment(raw: String, fallbackPrefix: String = "item"): String {
+        val cleaned = raw.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").take(96)
+        return if (cleaned.isNotEmpty() && SAFE_FILE_SEGMENT_REGEX.matches(cleaned)) {
+            cleaned
+        } else {
+            "${fallbackPrefix}_${System.currentTimeMillis()}"
+        }
+    }
+
+    fun sanitizeImageExtension(raw: String): String {
+        return when (raw.trim().lowercase().removePrefix(".")) {
+            "png" -> "png"
+            "jpg", "jpeg" -> "jpg"
+            else -> "jpg"
+        }
+    }
+
+    fun sanitizeArPhotoFileName(raw: String): String {
+        val baseName = raw.substringAfterLast('/').substringAfterLast('\\')
+        val stem = baseName.substringBeforeLast('.', baseName)
+        val ext = sanitizeImageExtension(baseName.substringAfterLast('.', "jpg"))
+        val safeStem = sanitizeFileSegment(stem, fallbackPrefix = "ar_photo")
+        return "$safeStem.$ext"
     }
 
     fun normalizeHexColor(hex: String, fallback: String): String {
@@ -182,6 +269,31 @@ object DriveBackupCodec {
             designsArr.put(encodeDesign(design))
         }
         root.put("designs", designsArr)
+
+        val presetsArr = JSONArray()
+        for (preset in document.dotPresets.take(MAX_DOT_PRESETS)) {
+            presetsArr.put(encodeDotPreset(preset))
+        }
+        root.put("dotPresets", presetsArr)
+
+        val uploadsArr = JSONArray()
+        for (upload in document.exploreUploads.take(MAX_EXPLORE_UPLOADS)) {
+            uploadsArr.put(encodeExploreUpload(upload))
+        }
+        root.put("exploreUploads", uploadsArr)
+
+        val areasArr = JSONArray()
+        for (area in document.saved3dAreas.take(MAX_SAVED_3D_AREAS)) {
+            areasArr.put(encode3dArea(area))
+        }
+        root.put("saved3dAreas", areasArr)
+
+        val arPhotosArr = JSONArray()
+        for (photo in document.arPhotos.take(MAX_AR_PHOTOS)) {
+            arPhotosArr.put(encodeArPhoto(photo))
+        }
+        root.put("arPhotos", arPhotosArr)
+
         return root.toString()
     }
 
@@ -210,6 +322,50 @@ object DriveBackupCodec {
             }
         }.sortedByDescending { it.updatedAt }
 
+        val presetsArr = root.optJSONArray("dotPresets")
+        val dotPresets = buildList {
+            if (presetsArr != null) {
+                val count = presetsArr.length().coerceAtMost(MAX_DOT_PRESETS)
+                for (i in 0 until count) {
+                    val item = presetsArr.optJSONObject(i) ?: continue
+                    decodeDotPreset(item)?.let { add(it) }
+                }
+            }
+        }
+
+        val uploadsArr = root.optJSONArray("exploreUploads")
+        val exploreUploads = buildList {
+            if (uploadsArr != null) {
+                val count = uploadsArr.length().coerceAtMost(MAX_EXPLORE_UPLOADS)
+                for (i in 0 until count) {
+                    val item = uploadsArr.optJSONObject(i) ?: continue
+                    decodeExploreUpload(item)?.let { add(it) }
+                }
+            }
+        }.sortedByDescending { it.createdAtMs }
+
+        val areasArr = root.optJSONArray("saved3dAreas")
+        val saved3dAreas = buildList {
+            if (areasArr != null) {
+                val count = areasArr.length().coerceAtMost(MAX_SAVED_3D_AREAS)
+                for (i in 0 until count) {
+                    val item = areasArr.optJSONObject(i) ?: continue
+                    decode3dArea(item)?.let { add(it) }
+                }
+            }
+        }.sortedByDescending { it.createdAt }
+
+        val arPhotosArr = root.optJSONArray("arPhotos")
+        val arPhotos = buildList {
+            if (arPhotosArr != null) {
+                val count = arPhotosArr.length().coerceAtMost(MAX_AR_PHOTOS)
+                for (i in 0 until count) {
+                    val item = arPhotosArr.optJSONObject(i) ?: continue
+                    decodeArPhoto(item)?.let { add(it) }
+                }
+            }
+        }.sortedByDescending { it.lastModifiedMs }
+
         return DriveBackupDocument(
             schemaVersion = schemaVersion,
             appName = appName,
@@ -220,7 +376,168 @@ object DriveBackupCodec {
             autoSyncEnabled = autoSyncEnabled,
             settingsUpdatedAtMs = settingsUpdatedAtMs,
             settings = settings,
-            designs = designs
+            designs = designs,
+            dotPresets = dotPresets,
+            exploreUploads = exploreUploads,
+            saved3dAreas = saved3dAreas,
+            arPhotos = arPhotos
+        )
+    }
+
+    private fun encodeDotPreset(preset: DotPreset): JSONObject {
+        val obj = JSONObject()
+        obj.put("name", preset.name.trim().ifBlank { "Dot Grid" }.take(80))
+        obj.put("family", preset.family.name)
+        obj.put("formula", preset.formula.trim().take(80))
+        obj.put("createdAt", preset.createdAt.coerceAtLeast(0L))
+        val dotsArr = JSONArray()
+        for (dot in preset.dots.take(MAX_DOTS)) {
+            dotsArr.put(JSONObject().put("x2", dot.x2).put("y2", dot.y2))
+        }
+        obj.put("dots", dotsArr)
+        return obj
+    }
+
+    private fun decodeDotPreset(obj: JSONObject): DotPreset? {
+        val dotsArr = obj.optJSONArray("dots") ?: return null
+        val parsedDots = buildList {
+            val count = dotsArr.length().coerceAtMost(MAX_DOTS)
+            for (i in 0 until count) {
+                val d = dotsArr.optJSONObject(i) ?: continue
+                if (d.has("x2") && d.has("y2")) {
+                    add(DotCoord(d.optInt("x2"), d.optInt("y2")))
+                }
+            }
+        }
+        if (parsedDots.isEmpty()) return null
+        val familyName = obj.optString("family", GridFamily.CUSTOM.name)
+        val family = GridFamily.entries.firstOrNull { it.name == familyName } ?: GridFamily.CUSTOM
+        return DotPreset(
+            id = 0L,
+            name = obj.optString("name", "Dot Grid").ifBlank { "Dot Grid" }.take(80),
+            family = family,
+            formula = obj.optString("formula", "${parsedDots.size} dots").take(80),
+            dots = parsedDots,
+            createdAt = obj.optLong("createdAt", System.currentTimeMillis()).coerceAtLeast(0L)
+        )
+    }
+
+    private fun encodeExploreUpload(upload: BackedUpExploreUpload): JSONObject = JSONObject().apply {
+        put("id", sanitizeFileSegment(upload.id, "explore_upload"))
+        put("title", upload.title.trim().ifBlank { "Uploaded Photo" }.take(80))
+        put("subtitle", upload.subtitle.trim().take(120))
+        put("category", upload.category.trim().take(40))
+        put("complexityLabel", upload.complexityLabel.trim().take(40))
+        put("accentArgb", upload.accentArgb)
+        put("sourceType", upload.sourceType.trim().take(40))
+        put("createdAtMs", upload.createdAtMs.coerceAtLeast(0L))
+        put("designJson", upload.designJson.take(MAX_TEXT_FILE_CHARS))
+        put("imageExtension", sanitizeImageExtension(upload.imageExtension))
+        if (upload.imageBase64.isNotBlank() && upload.imageBase64.length <= MAX_SINGLE_BINARY_B64_CHARS) {
+            put("imageBase64", upload.imageBase64)
+        }
+        if (upload.fileTextContent.isNotBlank() && upload.fileTextContent.length <= MAX_TEXT_FILE_CHARS) {
+            put("fileTextContent", upload.fileTextContent)
+        }
+    }
+
+    private fun decodeExploreUpload(obj: JSONObject): BackedUpExploreUpload? {
+        val rawId = obj.optString("id", "").trim()
+        if (rawId.isBlank()) return null
+        val imageB64 = obj.optString("imageBase64", "")
+        val fileText = obj.optString("fileTextContent", "")
+        if (imageB64.length > MAX_SINGLE_BINARY_B64_CHARS || fileText.length > MAX_TEXT_FILE_CHARS) return null
+        if (imageB64.isBlank() && fileText.isBlank()) return null
+        return BackedUpExploreUpload(
+            id = sanitizeFileSegment(rawId, "explore_upload"),
+            title = obj.optString("title", "Uploaded Photo").ifBlank { "Uploaded Photo" }.take(80),
+            subtitle = obj.optString("subtitle", "Imported").take(120),
+            category = obj.optString("category", "IMPORTED").take(40),
+            complexityLabel = obj.optString("complexityLabel", "Photo").take(40),
+            accentArgb = obj.optLong("accentArgb", 0xFF4C4ECDL),
+            sourceType = obj.optString("sourceType", "CAMERA").take(40),
+            createdAtMs = obj.optLong("createdAtMs", System.currentTimeMillis()).coerceAtLeast(0L),
+            designJson = obj.optString("designJson", "").take(MAX_TEXT_FILE_CHARS),
+            imageBase64 = imageB64,
+            imageExtension = sanitizeImageExtension(obj.optString("imageExtension", "jpg")),
+            fileTextContent = fileText
+        )
+    }
+
+    private fun encode3dArea(area: BackedUp3dArea): JSONObject = JSONObject().apply {
+        put("id", sanitizeFileSegment(area.id, "area"))
+        put("title", area.title.trim().ifBlank { "3D Scan" }.take(80))
+        put("viewMode", area.viewMode.trim().take(40))
+        put("category", area.category.trim().take(40))
+        put("accentArgb", area.accentArgb)
+        put("aspectRatio", area.aspectRatio.toDouble().coerceIn(0.35, 4.0))
+        put("defaultRotationX", area.defaultRotationX.toDouble().coerceIn(-180.0, 180.0))
+        put("defaultRotationY", area.defaultRotationY.toDouble().coerceIn(-180.0, 180.0))
+        put("isSlab3dDefault", area.isSlab3dDefault)
+        put("createdAt", area.createdAt.coerceAtLeast(0L))
+        put("updatedAt", area.updatedAt.coerceAtLeast(0L))
+        put("geometryType", area.geometryType.trim().take(40))
+        put("reliefDepth", area.reliefDepth.toDouble().coerceIn(0.0, 1.5))
+        put("isolationMode", area.isolationMode.trim().take(40))
+        put("primaryImageExt", sanitizeImageExtension(area.primaryImageExt))
+        if (area.primaryImageBase64.isNotBlank() && area.primaryImageBase64.length <= MAX_SINGLE_BINARY_B64_CHARS) {
+            put("primaryImageBase64", area.primaryImageBase64)
+        }
+        if (area.rawImageBase64.isNotBlank() && area.rawImageBase64.length <= MAX_SINGLE_BINARY_B64_CHARS) {
+            put("rawImageExt", sanitizeImageExtension(area.rawImageExt))
+            put("rawImageBase64", area.rawImageBase64)
+        }
+        if (area.meshBase64.isNotBlank() && area.meshBase64.length <= MAX_SINGLE_BINARY_B64_CHARS) {
+            put("meshBase64", area.meshBase64)
+        }
+    }
+
+    private fun decode3dArea(obj: JSONObject): BackedUp3dArea? {
+        val rawId = obj.optString("id", "").trim()
+        val primaryB64 = obj.optString("primaryImageBase64", "")
+        if (rawId.isBlank() || primaryB64.isBlank() || primaryB64.length > MAX_SINGLE_BINARY_B64_CHARS) return null
+        val rawB64 = obj.optString("rawImageBase64", "").takeIf { it.length <= MAX_SINGLE_BINARY_B64_CHARS }.orEmpty()
+        val meshB64 = obj.optString("meshBase64", "").takeIf { it.length <= MAX_SINGLE_BINARY_B64_CHARS }.orEmpty()
+        val created = obj.optLong("createdAt", System.currentTimeMillis()).coerceAtLeast(0L)
+        return BackedUp3dArea(
+            id = sanitizeFileSegment(rawId, "area"),
+            title = obj.optString("title", "3D Scan").ifBlank { "3D Scan" }.take(80),
+            viewMode = obj.optString("viewMode", "SLAB_3D").take(40),
+            category = obj.optString("category", "GADAPA").take(40),
+            accentArgb = obj.optLong("accentArgb", 0xFF7D2E46L),
+            aspectRatio = obj.optDouble("aspectRatio", 1.6).toFloat().coerceIn(0.35f, 4.0f),
+            defaultRotationX = obj.optDouble("defaultRotationX", 32.0).toFloat().coerceIn(-180f, 180f),
+            defaultRotationY = obj.optDouble("defaultRotationY", -26.0).toFloat().coerceIn(-180f, 180f),
+            isSlab3dDefault = obj.optBoolean("isSlab3dDefault", true),
+            createdAt = created,
+            updatedAt = obj.optLong("updatedAt", created).coerceAtLeast(0L),
+            geometryType = obj.optString("geometryType", "THRESHOLD_SLAB").take(40),
+            reliefDepth = obj.optDouble("reliefDepth", 0.75).toFloat().coerceIn(0f, 1.5f),
+            isolationMode = obj.optString("isolationMode", "FLOATING_OBJECT").take(40),
+            primaryImageBase64 = primaryB64,
+            primaryImageExt = sanitizeImageExtension(obj.optString("primaryImageExt", "png")),
+            rawImageBase64 = rawB64,
+            rawImageExt = sanitizeImageExtension(obj.optString("rawImageExt", "png")),
+            meshBase64 = meshB64
+        )
+    }
+
+    private fun encodeArPhoto(photo: BackedUpArPhoto): JSONObject = JSONObject().apply {
+        put("fileName", sanitizeArPhotoFileName(photo.fileName))
+        put("lastModifiedMs", photo.lastModifiedMs.coerceAtLeast(0L))
+        if (photo.imageBase64.isNotBlank() && photo.imageBase64.length <= MAX_SINGLE_BINARY_B64_CHARS) {
+            put("imageBase64", photo.imageBase64)
+        }
+    }
+
+    private fun decodeArPhoto(obj: JSONObject): BackedUpArPhoto? {
+        val rawName = obj.optString("fileName", "").trim()
+        val imgB64 = obj.optString("imageBase64", "")
+        if (rawName.isBlank() || imgB64.isBlank() || imgB64.length > MAX_SINGLE_BINARY_B64_CHARS) return null
+        return BackedUpArPhoto(
+            fileName = sanitizeArPhotoFileName(rawName),
+            imageBase64 = imgB64,
+            lastModifiedMs = obj.optLong("lastModifiedMs", System.currentTimeMillis()).coerceAtLeast(0L)
         )
     }
 

@@ -313,6 +313,7 @@ private fun SettingsHomePage(
         cloudSyncState.user?.displayName,
         cloudSyncState.user?.email,
         cloudSyncState.cloudDesignCount,
+        cloudSyncState.cloudPhotoCount,
         cloudSyncState.isSigningIn,
         cloudSyncState.isSyncing,
         cloudSyncState.isRestoring,
@@ -369,10 +370,11 @@ private fun SettingsHomePage(
                 listOf(name, email).filter { it.isNotBlank() }.joinToString(" · ")
                     .ifBlank { "Your Google Drive Connected" }
             } else {
-                "Optional · Saves 1 backup file in your own Google Drive"
+                "Optional · Backs up designs, photos & settings in 1 Drive file"
             },
             cloudStatusBadge = if (cloudSyncState.isSignedIn) {
-                "${cloudSyncState.cloudDesignCount} in Drive"
+                val totalItems = cloudSyncState.cloudDesignCount + cloudSyncState.cloudPhotoCount
+                "$totalItems in Drive"
             } else {
                 "Local Only"
             },
@@ -391,12 +393,18 @@ private fun SettingsHomePage(
 private fun CloudBackupSubPageHost(viewModel: KolamViewModel) {
     val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
     val savedDesigns by viewModel.savedDesigns.collectAsStateWithLifecycle()
+    val uploadedExploreEntries by viewModel.uploadedExploreEntries.collectAsStateWithLifecycle()
     val favoriteCount = remember(savedDesigns) { savedDesigns.count { it.isFavorite } }
+
+    LaunchedEffect(Unit) {
+        viewModel.loadExploreCatalogIfNeeded()
+    }
 
     CloudBackupSubPageContent(
         cloudState = cloudSyncState,
         localDesignCount = savedDesigns.size,
         localFavoriteCount = favoriteCount,
+        localPhotoCount = uploadedExploreEntries.size,
         onCreateLinkedDriveFile = { uri -> viewModel.createLinkedDriveBackupFile(uri) },
         onLinkExistingDriveFile = { uri -> viewModel.openExistingLinkedDriveBackupFile(uri) },
         onSignInWithGoogle = { act -> viewModel.signInWithGoogleForCloudSync(act) },

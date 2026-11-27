@@ -5,6 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Base64
+import com.example.data.cloud.BackedUpArPhoto
+import com.example.data.cloud.DriveBackupCodec
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
@@ -132,5 +135,49 @@ object ArPhotoStore {
                 scaled
             }
         }.getOrNull()
+    }
+
+    private const val MAX_AR_PHOTO_BACKUP_BYTES = 6 * 1024 * 1024
+
+    fun listSavedFiles(context: Context): List<File> {
+        val dir = arPhotosDir(context)
+        return dir.listFiles()
+            ?.filter { it.isFile && it.length() > 0L }
+            ?.sortedByDescending { it.lastModified() }
+            ?: emptyList()
+    }
+
+    fun exportAllForBackup(context: Context): List<BackedUpArPhoto> {
+        return listSavedFiles(context).mapNotNull { file ->
+            runCatching {
+                if (file.length() > MAX_AR_PHOTO_BACKUP_BYTES) return@runCatching null
+                val bytes = file.readBytes()
+                if (bytes.isEmpty()) return@runCatching null
+                BackedUpArPhoto(
+                    fileName = DriveBackupCodec.sanitizeArPhotoFileName(file.name),
+                    imageBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
+                    lastModifiedMs = file.lastModified().coerceAtLeast(0L)
+                )
+            }.getOrNull()
+        }
+    }
+
+    fun restoreFromBackup(context: Context, items: List<BackedUpArPhoto>): Int {
+        if (items.isEmpty()) return 0
+        val dir = arPhotosDir(context)
+        val canonicalRoot = dir.canonicalPath + File.separator
+        var restored = 0
+        for (item in items) {
+            val safeName = DriveBackupCodec.sanitizeArPhotoFileName(item.fileName)
+            val dest = File(dir, safeName)
+            if (!dest.canonicalPath.startsWith(canonicalRoot)) continue
+            if (dest.exists() && dest.length() > 0L) continue
+            val bytes = runCatching { Base64.decode(item.imageBase64, Base64.DEFAULT) }.getOrNull()
+            if (bytes == null || bytes.isEmpty() || bytes.size > MAX_AR_PHOTO_BACKUP_BYTES) continue
+            if (runCatching { dest.writeBytes(bytes) }.isSuccess) {
+                restored++
+            }
+        }
+        return restored
     }
 }

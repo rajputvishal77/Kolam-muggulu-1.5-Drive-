@@ -73,6 +73,12 @@ class KolamRepository(context: Context) {
             .map { it.toExploreEntry() }
     }
 
+    suspend fun getAllSaved3dAreaEntitiesOnce(): List<Saved3dAreaEntity> {
+        migrateLegacy3dAreasIfNeeded()
+        return saved3dAreaDao.getAllOnce()
+            .filter { File(it.bitmapPath).exists() }
+    }
+
     suspend fun save3dAreaEntity(entity: Saved3dAreaEntity) {
         saved3dAreaDao.upsert(entity)
     }
@@ -175,6 +181,33 @@ class KolamRepository(context: Context) {
         if (ids.isNotEmpty()) {
             kolamDao.deleteByIds(ids)
         }
+    }
+
+    suspend fun getAllDotPresetsOnce(): List<DotPreset> =
+        dotPresetDao.getAllOnce().map { it.toDomain() }
+
+    suspend fun mergeRestoredDotPresets(cloudPresets: List<DotPreset>): Int {
+        if (cloudPresets.isEmpty()) return 0
+        val existingKeys = dotPresetDao.getAllOnce()
+            .map { dotPresetKey(it.toDomain()) }
+            .toMutableSet()
+        var added = 0
+        for (preset in cloudPresets) {
+            if (preset.dots.isEmpty()) continue
+            val key = dotPresetKey(preset)
+            if (existingKeys.add(key)) {
+                dotPresetDao.insert(DotPresetEntity.fromDomain(preset.copy(id = 0L)))
+                added++
+            }
+        }
+        return added
+    }
+
+    private fun dotPresetKey(preset: DotPreset): String {
+        val sortedDots = preset.dots
+            .sortedWith(compareBy({ it.x2 }, { it.y2 }))
+            .joinToString(",") { "${it.x2}:${it.y2}" }
+        return "${preset.name.trim().lowercase()}|${preset.family.name}|${preset.formula.trim().lowercase()}|$sortedDots"
     }
 
     suspend fun saveDotPreset(preset: DotPreset): Long {

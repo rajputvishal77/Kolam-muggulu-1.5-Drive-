@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.SettingsBackupRestore
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -92,6 +93,7 @@ fun CloudBackupSubPageContent(
     cloudState: CloudSyncUiState,
     localDesignCount: Int,
     localFavoriteCount: Int,
+    localPhotoCount: Int = 0,
     onCreateLinkedDriveFile: (Uri) -> Unit,
     onLinkExistingDriveFile: (Uri) -> Unit,
     onSignInWithGoogle: (Activity) -> Unit,
@@ -363,7 +365,7 @@ fun CloudBackupSubPageContent(
                                 color = scheme.onSurface
                             )
                             Text(
-                                text = "Pick your own Google Drive to save strictly one backup file (${CloudBackupRepository.DRIVE_BACKUP_FILE_NAME}) — no external servers.",
+                                text = "Save all Kolam designs, taken & imported photos, 3D scans, dot grids, and settings in one single Drive file (${CloudBackupRepository.DRIVE_BACKUP_FILE_NAME}).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant
                             )
@@ -559,6 +561,7 @@ fun CloudBackupSubPageContent(
             SyncMetricCard(
                 title = "On This Device",
                 designCount = localDesignCount,
+                photoCount = localPhotoCount,
                 favoriteCount = localFavoriteCount,
                 settingsLabel = "Saved locally",
                 icon = Icons.Rounded.PhoneAndroid,
@@ -571,10 +574,11 @@ fun CloudBackupSubPageContent(
             SyncMetricCard(
                 title = "In Your Drive",
                 designCount = if (cloudState.isSignedIn) cloudState.cloudDesignCount else 0,
+                photoCount = if (cloudState.isSignedIn) cloudState.cloudPhotoCount else 0,
                 favoriteCount = if (cloudState.isSignedIn) cloudState.cloudFavoriteCount else 0,
                 settingsLabel = when {
                     !cloudState.isSignedIn -> "Not connected"
-                    cloudState.hasCloudSettings -> "1 file · Settings saved"
+                    cloudState.hasCloudSettings -> "1 file · All backed up"
                     else -> "Ready to back up"
                 },
                 icon = if (cloudState.isSignedIn) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
@@ -599,7 +603,7 @@ fun CloudBackupSubPageContent(
                 CloudSegmentedToggleCard(
                     icon = Icons.Rounded.CloudSync,
                     title = "Auto-Sync to Your Drive",
-                    subtitle = "Automatically update your single Drive backup file when designs, favorites, or settings change",
+                    subtitle = "Automatically update your single Drive backup file when designs, photos, 3D scans, or settings change",
                     checked = cloudState.autoSyncEnabled,
                     onCheckedChange = onToggleAutoSync,
                     shape = segmentedVerticalShape(0, 2),
@@ -757,7 +761,7 @@ fun CloudBackupSubPageContent(
             },
             text = {
                 Text(
-                    text = "Reads your single backup file (${cloudState.backupFileName}) from your Google Drive, merges all Kolam designs & favorites safely without duplicates, and restores your app preferences.",
+                    text = "Reads your single backup file (${cloudState.backupFileName}) from your Google Drive and safely restores all Kolam designs, taken & imported photos, 3D scans, dot grids, favorites, and app preferences without duplicates.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = scheme.onSurfaceVariant
                 )
@@ -848,6 +852,7 @@ fun CloudBackupSubPageContent(
 private fun SyncMetricCard(
     title: String,
     designCount: Int,
+    photoCount: Int,
     favoriteCount: Int,
     settingsLabel: String,
     icon: ImageVector,
@@ -863,7 +868,7 @@ private fun SyncMetricCard(
         modifier = modifier
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.padding(14.dp)
         ) {
             Row(
@@ -894,7 +899,24 @@ private fun SyncMetricCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = scheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(2.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PhotoLibrary,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = "$photoCount photo${if (photoCount == 1) "" else "s"} & file${if (photoCount == 1) "" else "s"}",
+                    style = MaterialTheme.typography.labelSmallEmphasized,
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
