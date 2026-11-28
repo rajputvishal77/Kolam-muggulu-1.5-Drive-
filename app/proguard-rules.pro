@@ -16,3 +16,10 @@
 # Preserve line numbers for stack traces
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# OkHttp optional JVM TLS platform adapters (not used on Android)
+-dontwarn org.bouncycastle.jsse.**
+-dontwarn org.bouncycastle.jsse.provider.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
+

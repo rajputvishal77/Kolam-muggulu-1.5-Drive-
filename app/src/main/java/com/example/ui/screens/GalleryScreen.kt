@@ -180,7 +180,7 @@ fun GalleryScreen(
                 FilledTonalButton(
                     onClick = { viewModel.openImportDialog("") },
                     shapes = ButtonDefaults.shapes(),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
                     modifier = Modifier
                         .m3SpringPress()
                         .testTag("gallery_import_button")
@@ -190,7 +190,7 @@ fun GalleryScreen(
                         contentDescription = "Import pattern",
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.width(5.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text("Import", style = MaterialTheme.typography.labelLargeEmphasized)
                 }
 
@@ -361,6 +361,7 @@ fun GalleryScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
                 ) {
                     M3EmptyStateCard(
                         icon = Icons.Rounded.Draw,
@@ -615,7 +616,14 @@ private fun GalleryKolamCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${design.dots.size} Pulli · ${geom.loopCount} Loop${if (geom.loopCount == 1) "" else "s"}",
+                        text = if (design.hideAutoWeave && geom.markerStrokeMetrics.isNotEmpty()) {
+                            buildString {
+                                append("${geom.markerStrokeMetrics.size} Strokes")
+                                if (design.dots.isNotEmpty()) append(" · ${design.dots.size} Pulli")
+                            }
+                        } else {
+                            "${design.dots.size} Pulli · ${geom.loopCount} Loop${if (geom.loopCount == 1) "" else "s"}"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = colorScheme.onSurfaceVariant,
                         maxLines = 1

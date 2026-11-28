@@ -83,8 +83,8 @@ enum class AppDestination(val route: String, val label: String) {
 
 enum class GalleryFilter(val label: String) {
     SAVED("Saved"),
-    ALL("All"),
-    FAVORITES("Favorites")
+    FAVORITES("Favorites"),
+    ALL("All")
 }
 
 enum class DotEditTool(val label: String) {

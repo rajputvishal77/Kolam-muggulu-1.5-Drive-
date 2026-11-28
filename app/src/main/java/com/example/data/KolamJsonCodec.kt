@@ -683,7 +683,6 @@ object KolamJsonCodec {
             val obj = JSONObject(jsonText)
             val dotsJson = obj.optJSONArray("dots")?.toString() ?: "[]"
             val dots = decodeDots(dotsJson)
-            if (dots.isEmpty()) return null
 
             val gatesArray = obj.optJSONArray("gates")
             val brushColorHex = obj.optString("brushColor", "#F8FAFC")
@@ -693,6 +692,7 @@ object KolamJsonCodec {
             } else {
                 emptyList()
             }
+            if (dots.isEmpty()) return null
 
             val gates = if (gatesArray != null && (gatesArray.length() > 0 || obj.optBoolean("hideWeave", false))) {
                 decodeGates(gatesArray.toString())

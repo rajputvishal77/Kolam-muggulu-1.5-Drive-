@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [KolamEntity::class, DotPresetEntity::class, Saved3dAreaEntity::class],
-    version = 9,
+    version = 11,
     exportSchema = false
 )
 abstract class KolamDatabase : RoomDatabase() {
@@ -153,6 +153,79 @@ abstract class KolamDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `kolam_designs` ADD COLUMN `designCategory` TEXT NOT NULL DEFAULT 'KOLAM'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `kolam_designs` ADD COLUMN `canvasBackdropHex` TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `kolam_designs_clean` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `family` TEXT NOT NULL,
+                        `formula` TEXT NOT NULL,
+                        `squareRows` INTEGER NOT NULL,
+                        `squareCols` INTEGER NOT NULL,
+                        `diamondPeak` INTEGER NOT NULL,
+                        `rowSequenceText` TEXT NOT NULL,
+                        `dotsJson` TEXT NOT NULL,
+                        `gatesJson` TEXT NOT NULL,
+                        `freehandStrokesJson` TEXT NOT NULL,
+                        `vertexOffsetsJson` TEXT NOT NULL,
+                        `curvature` REAL NOT NULL,
+                        `loopRadius` REAL NOT NULL,
+                        `strokeWidth` REAL NOT NULL,
+                        `colorMode` TEXT NOT NULL,
+                        `brushColorHex` TEXT NOT NULL,
+                        `rotationDegrees` REAL NOT NULL,
+                        `chalkGlow` INTEGER NOT NULL,
+                        `pingalaIndex` TEXT NOT NULL,
+                        `strokeCount` INTEGER NOT NULL,
+                        `totalLength` REAL NOT NULL,
+                        `totalArea` REAL NOT NULL,
+                        `isFavorite` INTEGER NOT NULL,
+                        `isPreloaded` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `cloudSyncId` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `kolam_designs_clean` (
+                        `id`, `name`, `description`, `family`, `formula`, `squareRows`, `squareCols`,
+                        `diamondPeak`, `rowSequenceText`, `dotsJson`, `gatesJson`, `freehandStrokesJson`,
+                        `vertexOffsetsJson`, `curvature`, `loopRadius`, `strokeWidth`, `colorMode`,
+                        `brushColorHex`, `rotationDegrees`, `chalkGlow`, `pingalaIndex`, `strokeCount`,
+                        `totalLength`, `totalArea`, `isFavorite`, `isPreloaded`, `createdAt`, `updatedAt`,
+                        `cloudSyncId`
+                    )
+                    SELECT
+                        `id`, `name`, `description`, `family`, `formula`, `squareRows`, `squareCols`,
+                        `diamondPeak`, `rowSequenceText`, `dotsJson`, `gatesJson`, `freehandStrokesJson`,
+                        `vertexOffsetsJson`, `curvature`, `loopRadius`, `strokeWidth`, `colorMode`,
+                        `brushColorHex`, `rotationDegrees`, `chalkGlow`, `pingalaIndex`, `strokeCount`,
+                        `totalLength`, `totalArea`, `isFavorite`, `isPreloaded`, `createdAt`, `updatedAt`,
+                        `cloudSyncId`
+                    FROM `kolam_designs`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `kolam_designs`")
+                db.execSQL("ALTER TABLE `kolam_designs_clean` RENAME TO `kolam_designs`")
+            }
+        }
+
         fun getInstance(context: Context): KolamDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -167,7 +240,9 @@ abstract class KolamDatabase : RoomDatabase() {
                     MIGRATION_5_6,
                     MIGRATION_6_7,
                     MIGRATION_7_8,
-                    MIGRATION_8_9
+                    MIGRATION_8_9,
+                    MIGRATION_9_10,
+                    MIGRATION_10_11
                 ).build().also { INSTANCE = it }
             }
         }
