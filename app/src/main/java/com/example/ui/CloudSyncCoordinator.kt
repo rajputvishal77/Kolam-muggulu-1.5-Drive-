@@ -85,6 +85,7 @@ class CloudSyncCoordinator(
     private var tokenAcquiredAtMs: Long = 0L
 
     private var pendingAction: PendingDriveAction? = null
+    private var consentLaunchedAtMs: Long = 0L
     private var autoSyncDebounceJob: Job? = null
     private var silentSignInAttempted = false
 
@@ -209,6 +210,7 @@ class CloudSyncCoordinator(
                     isSigningIn = true,
                     isSyncing = true,
                     errorMessage = null,
+                    showOAuthSetupHelp = false,
                     statusMessage = "Saving your single backup file to Google Drive…"
                 )
             }
@@ -252,6 +254,7 @@ class CloudSyncCoordinator(
                     isSigningIn = true,
                     isRestoring = true,
                     errorMessage = null,
+                    showOAuthSetupHelp = false,
                     statusMessage = "Linking & reading your Google Drive backup…"
                 )
             }
@@ -504,10 +507,12 @@ class CloudSyncCoordinator(
     fun signInWithGoogle(activity: Activity) {
         if (_uiState.value.isSigningIn || _uiState.value.isSyncing || _uiState.value.isRestoring) return
         pendingAction = PendingDriveAction.CONNECT_AND_SYNC
+        consentLaunchedAtMs = 0L
         _uiState.update {
             it.copy(
                 isSigningIn = true,
                 errorMessage = null,
+                showOAuthSetupHelp = false,
                 statusMessage = "Connecting to your Google Drive…"
             )
         }
@@ -519,6 +524,7 @@ class CloudSyncCoordinator(
                     completeConnectAndInitialSync(auth.accessToken)
                 }
                 is DriveAuthStepResult.NeedsConsent -> {
+                    consentLaunchedAtMs = System.currentTimeMillis()
                     _uiState.update {
                         it.copy(
                             pendingConsentIntentSender = auth.intentSender,
@@ -536,7 +542,8 @@ class CloudSyncCoordinator(
                         it.copy(
                             isSigningIn = false,
                             statusMessage = null,
-                            errorMessage = auth.message
+                            errorMessage = auth.message,
+                            showOAuthSetupHelp = auth.isOAuthConfigIssue
                         )
                     }
                     onEmitMessage(auth.message)
@@ -549,26 +556,22 @@ class CloudSyncCoordinator(
         _uiState.update { it.copy(pendingConsentIntentSender = null) }
     }
 
-    fun handleDriveConsentResult(resultCode: Int, data: Intent?) {
+    fun handleDriveConsentResult(activity: Activity?, resultCode: Int, data: Intent?) {
         _uiState.update { it.copy(pendingConsentIntentSender = null) }
         val actionToResume = pendingAction ?: PendingDriveAction.CONNECT_AND_SYNC
         pendingAction = null
-
-        if (resultCode != Activity.RESULT_OK) {
-            _uiState.update {
-                it.copy(
-                    isSigningIn = false,
-                    isSyncing = false,
-                    isRestoring = false,
-                    statusMessage = null
-                )
-            }
-            return
+        val elapsedMs = if (consentLaunchedAtMs > 0L) {
+            (System.currentTimeMillis() - consentLaunchedAtMs).coerceAtLeast(0L)
+        } else {
+            0L
         }
+        consentLaunchedAtMs = 0L
 
-        when (val parsed = GoogleAuthHelper.parseAuthorizationResult(appContext, data)) {
+        val parseContext: Context = activity ?: appContext
+        when (val parsed = GoogleAuthHelper.parseAuthorizationResult(parseContext, resultCode, data)) {
             is DriveAuthStepResult.Authorized -> {
                 storeTokenInMemory(parsed.accessToken)
+                _uiState.update { it.copy(showOAuthSetupHelp = false, errorMessage = null) }
                 scope.launch(Dispatchers.IO) {
                     when (actionToResume) {
                         PendingDriveAction.CONNECT_AND_SYNC -> completeConnectAndInitialSync(parsed.accessToken)
@@ -583,13 +586,27 @@ class CloudSyncCoordinator(
                 }
             }
             DriveAuthStepResult.Cancelled -> {
+                // Play Services returns RESULT_CANCELED (often with null data) after spinning when
+                // the Release APK's SHA-1 is not registered in Google Cloud OAuth or the chosen
+                // Gmail is not added under OAuth Consent Screen -> Test Users.
+                val likelyPlayServicesRejection = elapsedMs >= 2200L
+                val rejectionMessage = if (likelyPlayServicesRejection) {
+                    "Google Drive API sign-in was rejected by Google Play Services. For a release APK, register this APK's SHA-1 below in Google Cloud Console (and add your Gmail as a Test User), or tap 'Save Backup in Google Drive' above."
+                } else {
+                    null
+                }
                 _uiState.update {
                     it.copy(
                         isSigningIn = false,
                         isSyncing = false,
                         isRestoring = false,
-                        statusMessage = null
+                        statusMessage = null,
+                        errorMessage = rejectionMessage,
+                        showOAuthSetupHelp = likelyPlayServicesRejection
                     )
+                }
+                if (rejectionMessage != null) {
+                    onEmitMessage("Google Drive API sign-in needs SHA-1 setup — or use Save Backup in Google Drive")
                 }
             }
             is DriveAuthStepResult.Error -> {
@@ -599,7 +616,8 @@ class CloudSyncCoordinator(
                         isSyncing = false,
                         isRestoring = false,
                         statusMessage = null,
-                        errorMessage = parsed.message
+                        errorMessage = parsed.message,
+                        showOAuthSetupHelp = parsed.isOAuthConfigIssue
                     )
                 }
                 onEmitMessage(parsed.message)
@@ -611,7 +629,8 @@ class CloudSyncCoordinator(
                         isSyncing = false,
                         isRestoring = false,
                         statusMessage = null,
-                        errorMessage = "Additional Google Drive permission was required."
+                        errorMessage = "Additional Google Drive permission was required.",
+                        showOAuthSetupHelp = true
                     )
                 }
             }
@@ -661,7 +680,8 @@ class CloudSyncCoordinator(
                     backupFileSizeBytes = 0L,
                     pendingConsentIntentSender = null,
                     statusMessage = "Disconnected · Local designs kept on device",
-                    errorMessage = null
+                    errorMessage = null,
+                    showOAuthSetupHelp = false
                 )
             }
             onEmitMessage("Disconnected Google Drive. Your local Kolam designs remain on this device.")
@@ -811,7 +831,7 @@ class CloudSyncCoordinator(
     }
 
     fun clearError() {
-        _uiState.update { it.copy(errorMessage = null) }
+        _uiState.update { it.copy(errorMessage = null, showOAuthSetupHelp = false) }
     }
 
     // ─── Auto-Sync Hooks from Local Mutations ────────────────────────────────

@@ -23,3 +23,10 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
 
+# Preserve Google Play Services Identity / Drive OAuth & Credentials classes in release builds
+-keep class com.google.android.gms.auth.api.identity.** { *; }
+-keep class com.google.android.gms.common.api.** { *; }
+-keep class androidx.credentials.** { *; }
+-dontwarn com.google.android.gms.auth.**
+
+

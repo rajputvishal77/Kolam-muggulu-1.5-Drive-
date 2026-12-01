@@ -1354,8 +1354,8 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
         cloudSync.consumePendingConsentIntentSender()
     }
 
-    fun handleGoogleDriveConsentResult(resultCode: Int, data: Intent?) {
-        cloudSync.handleDriveConsentResult(resultCode, data)
+    fun handleGoogleDriveConsentResult(activity: Activity?, resultCode: Int, data: Intent?) {
+        cloudSync.handleDriveConsentResult(activity, resultCode, data)
     }
 
     fun signOutFromCloudSync() {

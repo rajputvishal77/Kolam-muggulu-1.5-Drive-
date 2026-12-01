@@ -443,7 +443,7 @@ private fun CloudBackupSubPageHost(viewModel: KolamViewModel) {
         onLinkExistingDriveFile = { uri -> viewModel.openExistingLinkedDriveBackupFile(uri) },
         onSignInWithGoogle = { act -> viewModel.signInWithGoogleForCloudSync(act) },
         onConsumePendingConsent = { viewModel.consumePendingDriveConsent() },
-        onDriveConsentResult = { code, data -> viewModel.handleGoogleDriveConsentResult(code, data) },
+        onDriveConsentResult = { act, code, data -> viewModel.handleGoogleDriveConsentResult(act, code, data) },
         onSignOut = { viewModel.signOutFromCloudSync() },
         onToggleAutoSync = { enabled -> viewModel.setCloudAutoSyncEnabled(enabled) },
         onBackupNow = { viewModel.backupAllToCloud() },

@@ -1,10 +1,13 @@
 package com.example.ui.sheets
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,18 +32,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AddToDrive
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderShared
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -75,12 +81,14 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.cloud.CloudBackupRepository
 import com.example.data.cloud.CloudSyncUiState
 import com.example.data.cloud.DriveConnectionMode
+import com.example.data.cloud.GoogleAuthHelper
 import com.example.ui.theme.OrionPolygonBadge
 import com.example.ui.theme.m3SpringPress
 import com.example.ui.theme.segmentedVerticalShape
@@ -98,7 +106,7 @@ fun CloudBackupSubPageContent(
     onLinkExistingDriveFile: (Uri) -> Unit,
     onSignInWithGoogle: (Activity) -> Unit,
     onConsumePendingConsent: () -> Unit,
-    onDriveConsentResult: (Int, Intent?) -> Unit,
+    onDriveConsentResult: (Activity?, Int, Intent?) -> Unit,
     onSignOut: () -> Unit,
     onToggleAutoSync: (Boolean) -> Unit,
     onBackupNow: () -> Unit,
@@ -134,7 +142,7 @@ fun CloudBackupSubPageContent(
     val consentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        onDriveConsentResult(result.resultCode, result.data)
+        onDriveConsentResult(activity, result.resultCode, result.data)
     }
 
     LaunchedEffect(cloudState.pendingConsentIntentSender) {
@@ -144,7 +152,7 @@ fun CloudBackupSubPageContent(
         }
         onConsumePendingConsent()
         if (launched.isFailure) {
-            onDriveConsentResult(Activity.RESULT_CANCELED, null)
+            onDriveConsentResult(activity, Activity.RESULT_CANCELED, null)
         }
     }
 
@@ -546,6 +554,141 @@ fun CloudBackupSubPageContent(
                         Text(
                             text = "Dismiss",
                             color = scheme.onErrorContainer,
+                            style = MaterialTheme.typography.labelLargeEmphasized
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2b. OAuth Setup Diagnostics & Instant Drive Backup Fallback Card
+        AnimatedVisibility(visible = cloudState.showOAuthSetupHelp && !cloudState.isSignedIn) {
+            val installedSha1 = remember(context) {
+                GoogleAuthHelper.getInstalledSigningSha1(context)
+            }
+            var copiedSha1 by remember(installedSha1) { mutableStateOf(false) }
+
+            Surface(
+                color = scheme.secondaryContainer.copy(alpha = 0.42f),
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, scheme.secondary.copy(alpha = 0.28f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("cloud_oauth_setup_help_card")
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(16.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OrionPolygonBadge(
+                            icon = Icons.Rounded.Key,
+                            polygon = MaterialShapes.Square,
+                            containerColor = scheme.secondaryContainer,
+                            contentColor = scheme.onSecondaryContainer,
+                            size = 40.dp,
+                            iconSize = 20.dp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Why Drive API Sign-In Was Blocked",
+                                style = MaterialTheme.typography.titleSmallEmphasized,
+                                color = scheme.onSurface
+                            )
+                            Text(
+                                text = "Release APKs need their signing SHA-1 registered in Google Cloud OAuth, or you can back up immediately without OAuth.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    // Live APK Package Name & Signing SHA-1 pill with 1-tap Copy
+                    Surface(
+                        color = scheme.surfaceContainerLowest,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(12.dp)
+                        ) {
+                            Text(
+                                text = "Package: ${context.packageName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = scheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "APK SHA-1: ${installedSha1 ?: "Unavailable"}",
+                                style = MaterialTheme.typography.labelSmallEmphasized,
+                                fontFamily = FontFamily.Monospace,
+                                color = scheme.onSurface
+                            )
+                            if (!installedSha1.isNullOrBlank()) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        clipboard?.setPrimaryClip(
+                                            ClipData.newPlainText("Kolam Studio APK SHA-1", installedSha1)
+                                        )
+                                        copiedSha1 = true
+                                        Toast.makeText(context, "APK SHA-1 copied", Toast.LENGTH_SHORT).show()
+                                    },
+                                    shapes = ButtonDefaults.shapes(),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("cloud_copy_sha1_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (copiedSha1) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                        contentDescription = "Copy APK SHA-1 fingerprint",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = if (copiedSha1) "SHA-1 Copied" else "Copy Installed APK SHA-1",
+                                        style = MaterialTheme.typography.labelLargeEmphasized
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "1. Google Cloud Console → APIs & Services → Credentials → Create Android OAuth Client with the Package & SHA-1 above.\n2. Enable Google Drive API in Library.\n3. OAuth Consent Screen → Audience/Test Users → add your Gmail (or Publish app).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant
+                    )
+
+                    Button(
+                        onClick = {
+                            createDriveFileLauncher.launch(CloudBackupRepository.DRIVE_BACKUP_FILE_NAME)
+                        },
+                        enabled = !isBusy,
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .m3SpringPress()
+                            .testTag("cloud_oauth_fallback_drive_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddToDrive,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Use Instant Google Drive Backup",
                             style = MaterialTheme.typography.labelLargeEmphasized
                         )
                     }

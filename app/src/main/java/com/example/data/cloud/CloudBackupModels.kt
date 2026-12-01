@@ -158,7 +158,8 @@ data class CloudSyncUiState(
     val backupFileSizeBytes: Long = 0L,
     val pendingConsentIntentSender: IntentSender? = null,
     val statusMessage: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val showOAuthSetupHelp: Boolean = false
 )
 
 /**
