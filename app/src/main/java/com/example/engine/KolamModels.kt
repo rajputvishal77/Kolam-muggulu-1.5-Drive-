@@ -14,18 +14,48 @@ data class DotCoord(val x2: Int, val y2: Int) {
 }
 
 /**
- * Exact 2x integer coordinate for an internal diamond gate midpoint between two adjacent Pulli dots.
+ * Exact integer coordinate for an internal diamond gate midpoint between two adjacent Pulli dots.
+ *
+ * Orthogonal neighbors store 2x lattice midpoints (`x2, y2`, world = `x2/2, y2/2`).
+ * Staggered (Idai Pulli) diagonal neighbors store 4x lattice midpoints biased by [STAGGERED_ORIGIN]
+ * so they never collide with orthogonal gates while remaining 100% compatible with existing
+ * integer `(x2, y2)` storage, Room DB, JSON, and cloud backups.
  */
 data class GateCoord(val x2: Int, val y2: Int) {
-    val worldX: Float get() = x2 / 2f
-    val worldY: Float get() = y2 / 2f
+    val isStaggered: Boolean get() = x2 >= STAGGERED_THRESHOLD && y2 >= STAGGERED_THRESHOLD
+    val rawX4: Int get() = if (isStaggered) x2 - STAGGERED_ORIGIN else x2 * 2
+    val rawY4: Int get() = if (isStaggered) y2 - STAGGERED_ORIGIN else y2 * 2
+    val worldX: Float get() = rawX4 / 4f
+    val worldY: Float get() = rawY4 / 4f
+    val defaultOpen: Boolean get() = !isStaggered
+
+    fun mirrorX(): GateCoord = if (isStaggered) staggered(-rawX4, rawY4) else GateCoord(-x2, y2)
+    fun mirrorY(): GateCoord = if (isStaggered) staggered(rawX4, -rawY4) else GateCoord(x2, -y2)
+    fun mirrorBoth(): GateCoord = if (isStaggered) staggered(-rawX4, -rawY4) else GateCoord(-x2, -y2)
+    fun swapXY(): GateCoord = if (isStaggered) staggered(rawY4, rawX4) else GateCoord(y2, x2)
+    fun rotateQuarterTurnsCw(turns: Int): GateCoord = when (((turns % 4) + 4) % 4) {
+        1 -> if (isStaggered) staggered(-rawY4, rawX4) else GateCoord(-y2, x2)
+        2 -> mirrorBoth()
+        3 -> if (isStaggered) staggered(rawY4, -rawX4) else GateCoord(y2, -x2)
+        else -> this
+    }
+
+    companion object {
+        const val STAGGERED_ORIGIN: Int = 1_000_000
+        private const val STAGGERED_THRESHOLD: Int = 500_000
+
+        fun staggered(x4: Int, y4: Int): GateCoord =
+            GateCoord(STAGGERED_ORIGIN + x4, STAGGERED_ORIGIN + y4)
+    }
 }
 
 data class GateSite(
     val coord: GateCoord,
     val dotA: DotCoord,
     val dotB: DotCoord,
-    val isHorizontalNeighbors: Boolean // true if dotA and dotB differ horizontally (vertical wall)
+    val isHorizontalNeighbors: Boolean, // true if dotA and dotB differ horizontally (vertical wall)
+    val isStaggered: Boolean = false,
+    val isRowStaggered: Boolean = false // true if dotA (ax2, ay2) connects to dotB (ax2 ± 1, ay2 + 2)
 )
 
 data class GridPoint(val x: Float, val y: Float)

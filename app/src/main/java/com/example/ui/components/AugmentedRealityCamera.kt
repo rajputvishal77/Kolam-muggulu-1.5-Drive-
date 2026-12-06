@@ -8,11 +8,14 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.util.Size
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
@@ -68,6 +71,7 @@ import com.example.R
 import com.example.data.AppSettings
 import com.example.data.ExploreUploadStore
 import com.example.engine.ArDotMatrixSnapper
+import com.example.engine.PrastaramEngine
 import com.example.ui.ArDesignInstance
 import com.example.ui.theme.EmeraldAligned
 import com.example.ui.theme.RoseAccent
@@ -346,7 +350,16 @@ fun AugmentedRealityCamera(
                                 it.surfaceProvider = previewView.surfaceProvider
                             }
 
+                            val analysisResolution = ResolutionSelector.Builder()
+                                .setResolutionStrategy(
+                                    ResolutionStrategy(
+                                        Size(640, 480),
+                                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                    )
+                                )
+                                .build()
                             val imageAnalysis = ImageAnalysis.Builder()
+                                .setResolutionSelector(analysisResolution)
                                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                 .build()
                                 .also { analysis ->
@@ -705,12 +718,16 @@ private fun ArKolamOverlayNode(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
+            val cachedGeometry = remember(instance.design) {
+                PrastaramEngine.analyzeGeometry(instance.design)
+            }
             KolamMiniPreviewCanvas(
                 design = instance.design,
                 paletteColors = paletteColors,
                 showDots = settings.showDots,
                 dotShape = settings.dotShape,
                 dotColor = dotColor,
+                precomputedGeometry = cachedGeometry,
                 modifier = Modifier.fillMaxSize()
             )
         }

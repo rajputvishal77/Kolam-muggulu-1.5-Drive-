@@ -107,13 +107,17 @@ object PrastaramEngine {
         return (set + additions).sortedWith(compareBy({ it.y2 }, { it.x2 }))
     }
 
+    fun isGateOpen(coord: GateCoord, openGates: Map<GateCoord, Boolean>): Boolean =
+        openGates[coord] ?: coord.defaultOpen
+
     fun findGateSites(dots: List<DotCoord>): List<GateSite> {
         if (dots.isEmpty()) return emptyList()
         val dotSet = dots.toHashSet()
-        val sites = ArrayList<GateSite>()
+        val sites = ArrayList<GateSite>(dots.size * 3)
         for (d in dots) {
             val right = DotCoord(d.x2 + 2, d.y2)
-            if (right in dotSet) {
+            val hasRight = right in dotSet
+            if (hasRight) {
                 sites.add(
                     GateSite(
                         coord = GateCoord(d.x2 + 1, d.y2),
@@ -124,7 +128,8 @@ object PrastaramEngine {
                 )
             }
             val down = DotCoord(d.x2, d.y2 + 2)
-            if (down in dotSet) {
+            val hasDown = down in dotSet
+            if (hasDown) {
                 sites.add(
                     GateSite(
                         coord = GateCoord(d.x2, d.y2 + 1),
@@ -133,9 +138,94 @@ object PrastaramEngine {
                         isHorizontalNeighbors = false
                     )
                 )
+            } else {
+                // Staggered (Idai Pulli) adjacent-row neighbors: (x2 - 1, y2 + 2) and (x2 + 1, y2 + 2)
+                val downLeft = DotCoord(d.x2 - 1, d.y2 + 2)
+                if (downLeft in dotSet && DotCoord(d.x2 - 1, d.y2) !in dotSet) {
+                    sites.add(
+                        GateSite(
+                            coord = GateCoord.staggered(d.x2 + downLeft.x2, d.y2 + downLeft.y2),
+                            dotA = d,
+                            dotB = downLeft,
+                            isHorizontalNeighbors = false,
+                            isStaggered = true,
+                            isRowStaggered = true
+                        )
+                    )
+                }
+                val downRight = DotCoord(d.x2 + 1, d.y2 + 2)
+                if (downRight in dotSet && DotCoord(d.x2 + 1, d.y2) !in dotSet) {
+                    sites.add(
+                        GateSite(
+                            coord = GateCoord.staggered(d.x2 + downRight.x2, d.y2 + downRight.y2),
+                            dotA = d,
+                            dotB = downRight,
+                            isHorizontalNeighbors = false,
+                            isStaggered = true,
+                            isRowStaggered = true
+                        )
+                    )
+                }
+            }
+            if (!hasRight) {
+                // Staggered adjacent-column neighbors: (x2 + 2, y2 - 1) and (x2 + 2, y2 + 1)
+                val rightUp = DotCoord(d.x2 + 2, d.y2 - 1)
+                if (rightUp in dotSet && DotCoord(d.x2, d.y2 - 1) !in dotSet) {
+                    sites.add(
+                        GateSite(
+                            coord = GateCoord.staggered(d.x2 + rightUp.x2, d.y2 + rightUp.y2),
+                            dotA = d,
+                            dotB = rightUp,
+                            isHorizontalNeighbors = true,
+                            isStaggered = true,
+                            isRowStaggered = false
+                        )
+                    )
+                }
+                val rightDown = DotCoord(d.x2 + 2, d.y2 + 1)
+                if (rightDown in dotSet && DotCoord(d.x2, d.y2 + 1) !in dotSet) {
+                    sites.add(
+                        GateSite(
+                            coord = GateCoord.staggered(d.x2 + rightDown.x2, d.y2 + rightDown.y2),
+                            dotA = d,
+                            dotB = rightDown,
+                            isHorizontalNeighbors = true,
+                            isStaggered = true,
+                            isRowStaggered = false
+                        )
+                    )
+                }
             }
         }
-        return sites.sortedWith(compareBy({ it.coord.y2 }, { it.coord.x2 }))
+        return sites.sortedWith(compareBy({ it.coord.rawY4 }, { it.coord.rawX4 }))
+    }
+
+    /**
+     * Returns the two dot-wall coordinates `(wallOnDotA, wallOnDotB)` bridged by a staggered [site].
+     */
+    private fun staggeredWallEndpoints(site: GateSite): Pair<GateCoord, GateCoord> {
+        return if (site.isRowStaggered) {
+            GateCoord(site.dotA.x2, site.dotA.y2 + 1) to GateCoord(site.dotB.x2, site.dotB.y2 - 1)
+        } else {
+            GateCoord(site.dotA.x2 + 1, site.dotA.y2) to GateCoord(site.dotB.x2 - 1, site.dotB.y2)
+        }
+    }
+
+    /**
+     * Returns any other staggered gates in [allSites] that share an endpoint wall with [target].
+     * Opening [target] closes these conflicting staggered bridges so every dot wall stays 4-regular.
+     */
+    fun conflictingStaggeredGates(target: GateSite, allSites: List<GateSite>): List<GateCoord> {
+        if (!target.isStaggered) return emptyList()
+        val (wA, wB) = staggeredWallEndpoints(target)
+        return allSites.asSequence()
+            .filter { it.isStaggered && it.coord != target.coord }
+            .filter { other ->
+                val (oA, oB) = staggeredWallEndpoints(other)
+                oA == wA || oA == wB || oB == wA || oB == wB
+            }
+            .map { it.coord }
+            .toList()
     }
 
     private data class EdgeKey(val x4: Int, val y4: Int, val dirX: Int, val dirY: Int)
@@ -413,7 +503,21 @@ object PrastaramEngine {
         if (dots.isEmpty()) return emptyList<KolamLoop>() to emptyList()
         val dotSet = dots.toHashSet()
         val sites = findGateSites(dots)
-        val siteMap = sites.associateBy { it.coord }
+        val siteMap = sites.filterNot { it.isStaggered }.associateBy { it.coord }
+
+        // Build non-conflicting bijective staggered wall bridges for active open Idai Pulli gates.
+        val staggeredWallBridge = HashMap<GateCoord, Pair<GateCoord, GridPoint>>()
+        for (site in sites) {
+            if (!site.isStaggered) continue
+            if (!isGateOpen(site.coord, openGates)) continue
+            val (wallA, wallB) = staggeredWallEndpoints(site)
+            if (wallA in staggeredWallBridge || wallB in staggeredWallBridge) continue
+            if (wallA in siteMap || wallB in siteMap) continue
+            val bridgeMid = GridPoint(site.coord.worldX, site.coord.worldY)
+            staggeredWallBridge[wallA] = wallB to bridgeMid
+            staggeredWallBridge[wallB] = wallA to bridgeMid
+        }
+
         val clampedRadius = loopRadius.coerceIn(0.22f, 0.52f)
         val bounceScale = clampedRadius / 0.5f
 
@@ -450,12 +554,14 @@ object PrastaramEngine {
 
                     val departureGate = GateCoord(curr.x4, curr.y4)
                     val departureSite = siteMap[departureGate]
-                    val isDepartureOpen = departureSite != null && (openGates[departureGate] ?: true)
+                    val depStaggered = staggeredWallBridge[departureGate]
+                    val isDepartureOpen = depStaggered != null ||
+                        (departureSite != null && isGateOpen(departureGate, openGates))
 
                     val rawX = curr.x4 / 2f
                     val rawY = curr.y4 / 2f
                     if (isDepartureOpen) {
-                        val pt = GridPoint(rawX, rawY)
+                        val pt = depStaggered?.second ?: GridPoint(rawX, rawY)
                         tracedNodes.add(
                             TracedLoopNode(
                                 point = pt,
@@ -524,17 +630,18 @@ object PrastaramEngine {
 
                     val arrivalGate = GateCoord(ex2, ey2)
                     val site = siteMap[arrivalGate]
+                    val arrStaggered = staggeredWallBridge[arrivalGate]
                     val hitVerticalWall = (currentDot.y2 == ey2)
-                    val isGateOpen = site != null && (openGates[arrivalGate] ?: true)
+                    val isGateOpen = site != null && isGateOpen(arrivalGate, openGates)
 
-                    curr = if (isGateOpen) {
-                        EdgeKey(ex2, ey2, curr.dirX, curr.dirY)
-                    } else {
-                        if (hitVerticalWall) {
-                            EdgeKey(ex2, ey2, -curr.dirX, curr.dirY)
-                        } else {
-                            EdgeKey(ex2, ey2, curr.dirX, -curr.dirY)
+                    curr = when {
+                        arrStaggered != null -> {
+                            val targetWall = arrStaggered.first
+                            EdgeKey(targetWall.x2, targetWall.y2, curr.dirX, curr.dirY)
                         }
+                        isGateOpen -> EdgeKey(ex2, ey2, curr.dirX, curr.dirY)
+                        hitVerticalWall -> EdgeKey(ex2, ey2, -curr.dirX, curr.dirY)
+                        else -> EdgeKey(ex2, ey2, curr.dirX, -curr.dirY)
                     }
                     guard++
                 }
@@ -876,7 +983,7 @@ object PrastaramEngine {
     fun encodePingalaIndex(sites: List<GateSite>, openGates: Map<GateCoord, Boolean>): BigInteger {
         var mask = BigInteger.ZERO
         for (i in sites.indices) {
-            val isOpen = openGates[sites[i].coord] ?: true
+            val isOpen = isGateOpen(sites[i].coord, openGates)
             if (!isOpen) {
                 mask = mask.setBit(i)
             }
@@ -1591,31 +1698,31 @@ object PrastaramEngine {
         if (dots.isEmpty()) return emptyList()
         val dotSet = dots.toHashSet()
         val siteSet = sites.map { it.coord }.toHashSet()
-        fun isOpen(g: GateCoord): Boolean = openGates[g] ?: true
+        fun isOpen(g: GateCoord): Boolean = isGateOpen(g, openGates)
 
         val hasMirrorH = dots.all { DotCoord(it.x2, -it.y2) in dotSet } &&
             sites.all { g ->
-                val p = GateCoord(g.coord.x2, -g.coord.y2)
+                val p = g.coord.mirrorY()
                 p in siteSet && isOpen(g.coord) == isOpen(p)
             }
         val hasMirrorV = dots.all { DotCoord(-it.x2, it.y2) in dotSet } &&
             sites.all { g ->
-                val p = GateCoord(-g.coord.x2, g.coord.y2)
+                val p = g.coord.mirrorX()
                 p in siteSet && isOpen(g.coord) == isOpen(p)
             }
         val hasC2 = dots.all { DotCoord(-it.x2, -it.y2) in dotSet } &&
             sites.all { g ->
-                val p = GateCoord(-g.coord.x2, -g.coord.y2)
+                val p = g.coord.mirrorBoth()
                 p in siteSet && isOpen(g.coord) == isOpen(p)
             }
         val hasC4 = dots.all { DotCoord(-it.y2, it.x2) in dotSet } &&
             sites.all { g ->
-                val p = GateCoord(-g.coord.y2, g.coord.x2)
+                val p = g.coord.rotateQuarterTurnsCw(1)
                 p in siteSet && isOpen(g.coord) == isOpen(p)
             }
         val hasDiag = dots.all { DotCoord(it.y2, it.x2) in dotSet } &&
             sites.all { g ->
-                val p = GateCoord(g.coord.y2, g.coord.x2)
+                val p = g.coord.swapXY()
                 p in siteSet && isOpen(g.coord) == isOpen(p)
             }
 
@@ -1634,23 +1741,23 @@ object PrastaramEngine {
     ): List<GateCoord> {
         val candidates = when (axisMode) {
             DrawAxisMode.NIL -> listOf(gate)
-            DrawAxisMode.HORI -> listOf(gate, GateCoord(gate.x2, -gate.y2))
-            DrawAxisMode.VERT -> listOf(gate, GateCoord(-gate.x2, gate.y2))
+            DrawAxisMode.HORI -> listOf(gate, gate.mirrorY())
+            DrawAxisMode.VERT -> listOf(gate, gate.mirrorX())
             DrawAxisMode.BOTH -> listOf(
                 gate,
-                GateCoord(-gate.x2, gate.y2),
-                GateCoord(gate.x2, -gate.y2),
-                GateCoord(-gate.x2, -gate.y2)
+                gate.mirrorX(),
+                gate.mirrorY(),
+                gate.mirrorBoth()
             )
             DrawAxisMode.EIGHT_X -> listOf(
                 gate,
-                GateCoord(-gate.x2, gate.y2),
-                GateCoord(gate.x2, -gate.y2),
-                GateCoord(-gate.x2, -gate.y2),
-                GateCoord(gate.y2, gate.x2),
-                GateCoord(-gate.y2, gate.x2),
-                GateCoord(gate.y2, -gate.x2),
-                GateCoord(-gate.y2, -gate.x2)
+                gate.mirrorX(),
+                gate.mirrorY(),
+                gate.mirrorBoth(),
+                gate.swapXY(),
+                gate.swapXY().mirrorX(),
+                gate.swapXY().mirrorY(),
+                gate.swapXY().mirrorBoth()
             )
         }
         return candidates.distinct().filter { it in validSites }
@@ -1736,23 +1843,23 @@ object PrastaramEngine {
             if (g in visited) continue
             val group = when (symmetry) {
                 SymmetryClass.NONE -> listOf(g)
-                SymmetryClass.MIRROR -> listOf(g, GateCoord(-g.x2, g.y2), GateCoord(g.x2, -g.y2), GateCoord(-g.x2, -g.y2))
-                SymmetryClass.C2 -> listOf(g, GateCoord(-g.x2, -g.y2))
+                SymmetryClass.MIRROR -> listOf(g, g.mirrorX(), g.mirrorY(), g.mirrorBoth())
+                SymmetryClass.C2 -> listOf(g, g.mirrorBoth())
                 SymmetryClass.C4 -> listOf(
                     g,
-                    GateCoord(-g.y2, g.x2),
-                    GateCoord(-g.x2, -g.y2),
-                    GateCoord(g.y2, -g.x2)
+                    g.rotateQuarterTurnsCw(1),
+                    g.mirrorBoth(),
+                    g.rotateQuarterTurnsCw(3)
                 )
                 SymmetryClass.D4 -> listOf(
                     g,
-                    GateCoord(-g.x2, g.y2),
-                    GateCoord(g.x2, -g.y2),
-                    GateCoord(-g.x2, -g.y2),
-                    GateCoord(g.y2, g.x2),
-                    GateCoord(-g.y2, g.x2),
-                    GateCoord(g.y2, -g.x2),
-                    GateCoord(-g.y2, -g.x2)
+                    g.mirrorX(),
+                    g.mirrorY(),
+                    g.mirrorBoth(),
+                    g.swapXY(),
+                    g.swapXY().mirrorX(),
+                    g.swapXY().mirrorY(),
+                    g.swapXY().mirrorBoth()
                 )
             }.distinct().filter { it in siteSet }
             group.forEach { visited.add(it) }
@@ -1897,8 +2004,7 @@ object PrastaramEngine {
         }
         val newGates = LinkedHashMap<GateCoord, Boolean>(gates.size)
         for ((g, v) in gates) {
-            val (rx, ry) = rot(g.x2, g.y2)
-            newGates[GateCoord(rx, ry)] = v
+            newGates[g.rotateQuarterTurnsCw(turns)] = v
         }
         return newDots to newGates
     }
@@ -2210,7 +2316,7 @@ object PrastaramEngine {
             GridFamily.CUSTOM -> generateSquareDots(preset.squareRows, preset.squareCols)
         }
         val gates = if (preset.useAllOpenGates) {
-            findGateSites(dots).associate { it.coord to true }
+            findGateSites(dots).associate { it.coord to it.coord.defaultOpen }
         } else {
             findSingleStrokeSikku(dots, preset.symmetry, seed = preset.seed)
         }

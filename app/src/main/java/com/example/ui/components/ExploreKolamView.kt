@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.CropFree
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -475,7 +476,8 @@ fun ExploreKolamSection(
             ExploreCarouselFilter.IMPORTED to uploadedEntries.count {
                 it.sourceType == ExploreUploadSource.GOOGLE_PHOTOS ||
                     it.sourceType == ExploreUploadSource.PHOTO_ALBUM ||
-                    it.sourceType == ExploreUploadSource.PHONE_FILE
+                    it.sourceType == ExploreUploadSource.PHONE_FILE ||
+                    it.sourceType == ExploreUploadSource.DRAW_STUDIO
             },
             ExploreCarouselFilter.SCAN_3D to uploadedEntries.count { it.isPure3dModel }
         )
@@ -487,7 +489,8 @@ fun ExploreKolamSection(
             ExploreCarouselFilter.IMPORTED -> uploadedEntries.filter {
                 it.sourceType == ExploreUploadSource.GOOGLE_PHOTOS ||
                     it.sourceType == ExploreUploadSource.PHOTO_ALBUM ||
-                    it.sourceType == ExploreUploadSource.PHONE_FILE
+                    it.sourceType == ExploreUploadSource.PHONE_FILE ||
+                    it.sourceType == ExploreUploadSource.DRAW_STUDIO
             }
             ExploreCarouselFilter.SCAN_3D -> uploadedEntries.filter { it.isPure3dModel }
         }
@@ -2183,6 +2186,7 @@ private fun ExploreFeaturedHeroCard(
     val cardShape = MaterialTheme.shapes.large
     val sourceBadgeLabel = when {
         entry.isPure3dModel -> "3D Model"
+        entry.sourceType == ExploreUploadSource.DRAW_STUDIO -> "Draw"
         entry.sourceType == ExploreUploadSource.CAMERA -> "Camera"
         entry.sourceType == ExploreUploadSource.GOOGLE_PHOTOS || entry.sourceType == ExploreUploadSource.PHOTO_ALBUM -> "Gallery"
         entry.sourceType == ExploreUploadSource.PHONE_FILE -> "File"
@@ -2190,6 +2194,7 @@ private fun ExploreFeaturedHeroCard(
     }
     val sourceBadgeIcon = when {
         entry.isPure3dModel -> Icons.Rounded.ViewInAr
+        entry.sourceType == ExploreUploadSource.DRAW_STUDIO -> Icons.Rounded.Edit
         entry.sourceType == ExploreUploadSource.CAMERA -> Icons.Rounded.CameraAlt
         entry.sourceType == ExploreUploadSource.PHONE_FILE -> Icons.Rounded.UploadFile
         else -> Icons.Rounded.PhotoLibrary
@@ -2444,6 +2449,7 @@ private fun ExploreCompactGridCard(
     }
     val typeBadgeLabel = when {
         entry.isPure3dModel -> "3D Model"
+        entry.sourceType == ExploreUploadSource.DRAW_STUDIO -> "${entry.design.dots.size} Pulli"
         hasPhoto -> when (entry.sourceType) {
             ExploreUploadSource.CAMERA -> "Camera"
             ExploreUploadSource.GOOGLE_PHOTOS, ExploreUploadSource.PHOTO_ALBUM -> "Gallery"

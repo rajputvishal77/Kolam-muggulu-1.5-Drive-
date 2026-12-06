@@ -99,7 +99,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilledTonalIconToggleButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -915,7 +914,7 @@ fun ArPreviewScreen(
                                                 }
                                             }
                                         }
-                                        HorizontalDivider(color = colorScheme.outlineVariant, thickness = 1.dp)
+                                        Spacer(Modifier.height(4.dp))
 
                                         val arTabTransform = M3Motion.expressiveScreenTransform(motionScheme)
                                         AnimatedContent(

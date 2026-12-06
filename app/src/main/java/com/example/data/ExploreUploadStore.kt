@@ -3,8 +3,13 @@ package com.example.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
@@ -590,6 +595,102 @@ object ExploreUploadStore {
         )
         val existing = loadUploads(context)
         persistIndex(context, listOf(entry) + existing)
+        entry
+    }
+
+    /**
+     * Renders a crisp studio preview PNG for a Draw KolamDesign and saves both the preview image
+     * and the full editable KolamDesign vector lattice directly into Explore's offline-first catalog.
+     */
+    fun saveKolamDesignToExplore(
+        context: Context,
+        design: KolamDesign,
+        title: String,
+        category: ExploreCategory,
+        settings: AppSettings
+    ): Result<ExploreKolamEntry> = runCatching {
+        val now = System.currentTimeMillis()
+        val cleanTitle = title.trim().ifBlank { design.name }.ifBlank { "My Kolam" }.take(44)
+        val safeCategory = if (category == ExploreCategory.ALL) ExploreCategory.KOLAM else category
+        val entryId = "draw_explore_${now}_${abs((cleanTitle + now).hashCode()) % 10000}"
+        val cleanDesign = design.copy(
+            name = cleanTitle,
+            isPreloaded = false,
+            updatedAt = now
+        )
+        val geometry = PrastaramEngine.analyzeGeometry(cleanDesign)
+
+        val sizePx = 1024
+        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val destFile = File(uploadsDir(context), "$entryId.png")
+        try {
+            val canvas = Canvas(bmp)
+            val bgColor = Color(0xFF0F141F)
+            canvas.drawColor(bgColor.toArgb())
+            val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    sizePx * 0.5f,
+                    sizePx * 0.48f,
+                    sizePx * 0.55f,
+                    intArrayOf(0xFF1E2638.toInt(), bgColor.toArgb()),
+                    floatArrayOf(0f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(0f, 0f, sizePx.toFloat(), sizePx.toFloat(), glowPaint)
+
+            val pad = sizePx * 0.09f
+            val targetRect = RectF(pad, pad, sizePx - pad, sizePx - pad)
+            val paletteArgb = settings.strokeColorsForSurface(bgColor).map { it.toArgb() }
+            val dotColorArgb = settings.dotColorForSurface(bgColor).toArgb()
+            val brushColorArgb = settings.brushColorForSurface(bgColor, cleanDesign.brushColorHex).toArgb()
+
+            KolamRendererBitmap.drawKolamToCanvas(
+                canvas = canvas,
+                design = cleanDesign,
+                geometry = geometry,
+                targetRect = targetRect,
+                includeDots = settings.showDots,
+                dotShape = settings.dotShape,
+                dotColorArgb = dotColorArgb,
+                blackInkOnWhite = false,
+                paletteColorsArgb = paletteArgb,
+                overrideBrushColorArgb = brushColorArgb,
+                enableGlow = cleanDesign.chalkGlow && settings.chalkGlow
+            )
+
+            FileOutputStream(destFile).use { out ->
+                check(bmp.compress(Bitmap.CompressFormat.PNG, 96, out)) {
+                    "Failed to write Kolam preview for Explore"
+                }
+            }
+        } finally {
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+
+        val loopWord = if (geometry.loopCount == 1) "Loop" else "Loops"
+        val subtitle = "${cleanDesign.formula} · ${geometry.loopCount} $loopWord · Draw"
+        val accent = accentPalette[abs(entryId.hashCode()) % accentPalette.size]
+
+        val entry = ExploreKolamEntry(
+            id = entryId,
+            title = cleanTitle,
+            subtitle = subtitle,
+            category = safeCategory,
+            complexityLabel = "${cleanDesign.dots.size} Pulli",
+            cardAccentColor = accent,
+            isFeatured = false,
+            isNewAndComplex = false,
+            design = cleanDesign,
+            isUserUploaded = true,
+            localFilePath = destFile.absolutePath,
+            localImagePath = destFile.absolutePath,
+            sourceType = ExploreUploadSource.DRAW_STUDIO,
+            createdAtMs = now
+        )
+        val existing = loadUploads(context).filterNot { it.id == entry.id }
+        persistIndex(context, listOf(entry) + existing)
+        ExploreThumbnailCache.invalidatePath(destFile.absolutePath)
         entry
     }
 

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -417,6 +419,7 @@ fun GalleryScreen(
                             onPreviewAr = { viewModel.loadDesignIntoStudio(item, AppDestination.AR) },
                             onRename = { renameTarget = item },
                             onDuplicate = { viewModel.duplicateDesign(item) },
+                            onSaveToExplore = { viewModel.saveDesignToExplore(item) },
                             onShare = {
                                 viewModel.loadDesignIntoStudio(item, AppDestination.GALLERY)
                                 viewModel.setShowShareSheet(true)
@@ -511,6 +514,7 @@ private fun GalleryKolamCard(
     onPreviewAr: () -> Unit,
     onRename: () -> Unit,
     onDuplicate: () -> Unit,
+    onSaveToExplore: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -518,9 +522,7 @@ private fun GalleryKolamCard(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     var menuExpanded by remember { mutableStateOf(false) }
-    val geom = remember(design.dots, design.openGates, design.curvature) {
-        PrastaramEngine.analyzeGeometry(design)
-    }
+    val geom = rememberCachedGalleryGeometry(design)
     val cardShape = RoundedCornerShape(20.dp)
 
     Card(
@@ -554,6 +556,7 @@ private fun GalleryKolamCard(
                     paletteColors = paletteColors,
                     dotColor = dotColor,
                     overrideBrushColor = overrideBrushColor,
+                    precomputedGeometry = geom,
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(10.dp)
@@ -664,6 +667,11 @@ private fun GalleryKolamCard(
                                 onClick = { menuExpanded = false; onPreviewAr() }
                             )
                         }
+                        DropdownMenuItem(
+                            text = { Text("Save to Explore", color = colorScheme.onSurface) },
+                            leadingIcon = { Icon(Icons.Rounded.Explore, null, tint = colorScheme.primary) },
+                            onClick = { menuExpanded = false; onSaveToExplore() }
+                        )
                         DropdownMenuItem(
                             text = { Text("Share", color = colorScheme.onSurface) },
                             leadingIcon = { Icon(Icons.Rounded.Share, null, tint = colorScheme.onSurface) },
@@ -795,3 +803,38 @@ private fun ImportPatternDialog(
         }
     )
 }
+
+private val galleryGeometryCache = LruCache<String, com.example.engine.KolamGeometry>(96)
+
+@Composable
+private fun rememberCachedGalleryGeometry(design: KolamDesign): com.example.engine.KolamGeometry {
+    val cacheKey = remember(
+        design.id,
+        design.updatedAt,
+        design.dots.size,
+        design.openGates,
+        design.curvature,
+        design.loopRadius,
+        design.vertexOffsets,
+        design.markerStrokes.size,
+        design.hideAutoWeave
+    ) {
+        buildString(64) {
+            append(design.id).append('|')
+            append(design.updatedAt).append('|')
+            append(design.dots.size).append('|')
+            append(design.openGates.hashCode()).append('|')
+            append(design.curvature).append('|')
+            append(design.loopRadius).append('|')
+            append(design.vertexOffsets.hashCode()).append('|')
+            append(design.markerStrokes.size).append('|')
+            append(design.hideAutoWeave)
+        }
+    }
+    return remember(cacheKey) {
+        galleryGeometryCache.get(cacheKey) ?: PrastaramEngine.analyzeGeometry(design).also {
+            galleryGeometryCache.put(cacheKey, it)
+        }
+    }
+}
+

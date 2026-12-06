@@ -80,8 +80,10 @@ import com.example.engine.SplatterStyleConfig
 import com.example.export.KolamPdfExporter
 import com.example.ui.DotEditTool
 import com.example.ui.GateToggleFeedback
+import com.example.ui.LearnDotCountMode
 import com.example.ui.SplatterBurstType
 import com.example.ui.SplatterParticle
+import com.example.ui.TracePracticeUiState
 import com.example.ui.util.KolamHaptics
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.material3.MaterialTheme
@@ -124,6 +126,53 @@ private data class WeaveTrailPoint(
     val worldY: Float,
     val createdAtMs: Long
 )
+
+data class DotLineCountInfo(
+    val index: Int,
+    val lineKey: Int,
+    val dots: List<DotCoord>,
+    val worldPos: Float,
+    val minOtherWorld: Float,
+    val maxOtherWorld: Float
+)
+
+fun computeRowDotCounts(dots: List<DotCoord>): List<DotLineCountInfo> {
+    if (dots.isEmpty()) return emptyList()
+    return dots
+        .groupBy { it.y2 }
+        .entries
+        .sortedBy { it.key }
+        .mapIndexed { idx, (y2, rowDots) ->
+            val sorted = rowDots.sortedBy { it.x2 }
+            DotLineCountInfo(
+                index = idx + 1,
+                lineKey = y2,
+                dots = sorted,
+                worldPos = y2 / 2f,
+                minOtherWorld = sorted.first().worldX,
+                maxOtherWorld = sorted.last().worldX
+            )
+        }
+}
+
+fun computeColumnDotCounts(dots: List<DotCoord>): List<DotLineCountInfo> {
+    if (dots.isEmpty()) return emptyList()
+    return dots
+        .groupBy { it.x2 }
+        .entries
+        .sortedBy { it.key }
+        .mapIndexed { idx, (x2, colDots) ->
+            val sorted = colDots.sortedBy { it.y2 }
+            DotLineCountInfo(
+                index = idx + 1,
+                lineKey = x2,
+                dots = sorted,
+                worldPos = x2 / 2f,
+                minOtherWorld = sorted.first().worldY,
+                maxOtherWorld = sorted.last().worldY
+            )
+        }
+}
 
 @Composable
 fun KolamStageCanvas(
@@ -185,6 +234,12 @@ fun KolamStageCanvas(
     onPointerAlignmentChange: ((String?) -> Unit)? = null,
     traceReferenceImage: ImageBitmap? = null,
     traceReferenceOpacity: Float = 0.30f,
+    tracePracticeState: TracePracticeUiState? = null,
+    onTracePoint: ((Float, Float) -> Unit)? = null,
+    onTraceStrokeEnd: (() -> Unit)? = null,
+    dotCountMode: LearnDotCountMode = LearnDotCountMode.OFF,
+    highlightedDotAxisIsRow: Boolean = true,
+    highlightedDotLineKey: Int? = null,
     topSafePadding: androidx.compose.ui.unit.Dp = 0.dp,
     bottomSafePadding: androidx.compose.ui.unit.Dp = 0.dp,
     modifier: Modifier = Modifier
@@ -206,6 +261,14 @@ fun KolamStageCanvas(
     val liveMarkerPoints = remember { mutableStateListOf<GridPoint>() }
     var liveMarkerSnapClosed by remember { mutableStateOf(false) }
     var animClockMs by remember { mutableLongStateOf(0L) }
+    val cachedRowCounts = remember(design.dots) { computeRowDotCounts(design.dots) }
+    val cachedColCounts = remember(design.dots) { computeColumnDotCounts(design.dots) }
+    val badgeTextPaint = remember {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
+        }
+    }
 
     LaunchedEffect(activeTool, markerEraserActive, isLearnMode, onCanvasEditMode) {
         if (isLearnMode || onCanvasEditMode || activeTool != DrawCanvasTool.MARKER || markerEraserActive) {
@@ -214,7 +277,12 @@ fun KolamStageCanvas(
         }
     }
 
-    val hasActiveFx = (settings.inkSplatterEffects && particles.isNotEmpty()) || weaveTrail.isNotEmpty()
+    val isTraceBeaconActive = isLearnMode &&
+        tracePracticeState?.enabled == true &&
+        !tracePracticeState.isCompleted
+    val hasActiveFx = (settings.inkSplatterEffects && particles.isNotEmpty()) ||
+        weaveTrail.isNotEmpty() ||
+        isTraceBeaconActive
 
     LaunchedEffect(settings.inkSplatterEffects, settings.splatterTrailEnabled) {
         if (!settings.inkSplatterEffects || !settings.splatterTrailEnabled) {
@@ -294,6 +362,10 @@ fun KolamStageCanvas(
         val latestGridCenterY by rememberUpdatedState(gridCenterY)
         val latestWidthPx by rememberUpdatedState(widthPx)
         val latestHeightPx by rememberUpdatedState(heightPx)
+        val latestSafeCenterY by rememberUpdatedState(safeCenterY)
+        val latestTracePracticeState by rememberUpdatedState(tracePracticeState)
+        val latestOnTracePoint by rememberUpdatedState(onTracePoint)
+        val latestOnTraceStrokeEnd by rememberUpdatedState(onTraceStrokeEnd)
         val latestBoxPlayEnabled by rememberUpdatedState(boxPlayEnabled)
         val latestBoxLocked by rememberUpdatedState(boxLocked)
         val latestBoxCenterX by rememberUpdatedState(boxCenterX)
@@ -393,6 +465,9 @@ fun KolamStageCanvas(
                         val maxPanY = max(latestHeightPx * 0.72f, 420f)
 
                         if (isLearnMode) {
+                            val isTracingActive = latestTracePracticeState?.enabled == true &&
+                                !latestTracePracticeState!!.isCompleted &&
+                                latestOnTracePoint != null
                             val boxCenterScreen = worldToScreenLive(latestBoxCenterX, latestBoxCenterY)
                             val boxHalfPx = latestBoxHalfSize * latestEffectiveScale
                             val cornerTouchRadius = 38.dp.toPx()
@@ -402,23 +477,29 @@ fun KolamStageCanvas(
                                 Offset(boxCenterScreen.x - boxHalfPx, boxCenterScreen.y + boxHalfPx),
                                 Offset(boxCenterScreen.x + boxHalfPx, boxCenterScreen.y + boxHalfPx)
                             )
-                            val touchingResize = latestBoxPlayEnabled && !latestBoxLocked &&
+                            val touchingResize = !isTracingActive && latestBoxPlayEnabled && !latestBoxLocked &&
                                 cornerPoints.any { corner ->
                                     hypot(downPos.x - corner.x, downPos.y - corner.y) < cornerTouchRadius
                                 }
-                            val touchingBoxMove = latestBoxPlayEnabled && !latestBoxLocked && !touchingResize &&
+                            val touchingBoxMove = !isTracingActive && latestBoxPlayEnabled && !latestBoxLocked && !touchingResize &&
                                 downPos.x in (boxCenterScreen.x - boxHalfPx)..(boxCenterScreen.x + boxHalfPx) &&
                                 downPos.y in (boxCenterScreen.y - boxHalfPx)..(boxCenterScreen.y + boxHalfPx)
 
                             var isMultiTouch = false
                             var moved = false
                             var holdTriggered = false
+                            var traceStrokeActive = false
                             val downTime = System.currentTimeMillis()
                             val holdThresholdMs = 180L
 
+                            if (isTracingActive) {
+                                traceStrokeActive = true
+                                latestOnTracePoint?.invoke(downWx, downWy)
+                            }
+
                             try {
                                 while (true) {
-                                    val canTriggerHold = !moved && !holdTriggered && !isMultiTouch &&
+                                    val canTriggerHold = !isTracingActive && !moved && !holdTriggered && !isMultiTouch &&
                                         !touchingResize && !touchingBoxMove && latestSettings.tapHoldFullPreview
                                     val event = if (canTriggerHold) {
                                         val remaining = (holdThresholdMs - (System.currentTimeMillis() - downTime)).coerceAtLeast(1L)
@@ -434,10 +515,15 @@ fun KolamStageCanvas(
                                     }
                                     val pressed = event.changes.filter { it.pressed }
                                     if (pressed.isEmpty()) {
-                                        if (holdTriggered) {
+                                        if (traceStrokeActive) {
+                                            traceStrokeActive = false
+                                            if (!isMultiTouch) {
+                                                latestOnTraceStrokeEnd?.invoke()
+                                            }
+                                        } else if (holdTriggered) {
                                             holdTriggered = false
                                             latestOnLongPressPreview?.invoke(false)
-                                        } else if (!isMultiTouch && !moved && !touchingResize && !touchingBoxMove) {
+                                        } else if (!isTracingActive && !isMultiTouch && !moved && !touchingResize && !touchingBoxMove) {
                                             val now = System.currentTimeMillis()
                                             if (now - lastBackgroundTapTimeMs < 280L &&
                                                 hypot(downPos.x - lastBackgroundTapPos.x, downPos.y - lastBackgroundTapPos.y) < doubleTapDistPx
@@ -457,6 +543,7 @@ fun KolamStageCanvas(
 
                                     if (pressed.size >= 2) {
                                         isMultiTouch = true
+                                        traceStrokeActive = false
                                         if (holdTriggered) {
                                             holdTriggered = false
                                             latestOnLongPressPreview?.invoke(false)
@@ -465,11 +552,17 @@ fun KolamStageCanvas(
                                         val pan = event.calculatePan()
                                         val centroid = event.calculateCentroid(useCurrent = true)
                                         val focalX = if (centroid != Offset.Unspecified) centroid.x - latestWidthPx * 0.5f else 0f
-                                        val focalY = if (centroid != Offset.Unspecified) centroid.y - latestHeightPx * 0.5f else 0f
+                                        val focalY = if (centroid != Offset.Unspecified) centroid.y - latestSafeCenterY else 0f
                                         latestOnTransform(zoomDelta, pan.x, pan.y, focalX, focalY, maxPanX, maxPanY)
                                         event.changes.forEach { if (it.positionChanged()) it.consume() }
                                     } else if (!isMultiTouch) {
                                         val c = pressed.first()
+                                        if (traceStrokeActive) {
+                                            val (twx, twy) = screenToWorldLive(c.position.x, c.position.y)
+                                            latestOnTracePoint?.invoke(twx, twy)
+                                            c.consume()
+                                            continue
+                                        }
                                         val dragDelta = c.position - c.previousPosition
                                         val effectiveSlop = if (latestSettings.tapHoldFullPreview && !touchingResize && !touchingBoxMove) {
                                             holdTouchSlopPx
@@ -537,6 +630,7 @@ fun KolamStageCanvas(
                             var isSingleFingerPan = !isAnyMarkerMode && (latestPanMode || latestActiveTool == DrawCanvasTool.PAN)
                             var isWeaveDragActive = false
                             var dragTargetGateState: Boolean? = null
+                            var staggeredDragTargetState: Boolean? = null
                             var lastTouchedGate: GateCoord? = null
                             var lastAnchorDot: DotCoord? = null
                             var hasDraggedSignificantly = false
@@ -658,12 +752,19 @@ fun KolamStageCanvas(
 
                             fun interactGateIfNeeded(gate: GateCoord) {
                                 if (gate == lastTouchedGate) return
-                                if (dragTargetGateState == null) {
-                                    val curOpen = latestDesign.openGates[gate] ?: true
-                                    dragTargetGateState = !curOpen
+                                val targetState = if (gate.isStaggered) {
+                                    if (staggeredDragTargetState == null) {
+                                        staggeredDragTargetState = !PrastaramEngine.isGateOpen(gate, latestDesign.openGates)
+                                    }
+                                    staggeredDragTargetState
+                                } else {
+                                    if (dragTargetGateState == null) {
+                                        dragTargetGateState = !PrastaramEngine.isGateOpen(gate, latestDesign.openGates)
+                                    }
+                                    dragTargetGateState
                                 }
                                 lastTouchedGate = gate
-                                val feedback = latestOnGateInteract?.invoke(gate, dragTargetGateState)
+                                val feedback = latestOnGateInteract?.invoke(gate, targetState)
                                     ?: GateToggleFeedback.NONE
                                 val hapticsOn = latestSettings.hapticFeedbackEnabled
                                 when (feedback) {
@@ -770,7 +871,7 @@ fun KolamStageCanvas(
                                         val pan = event.calculatePan()
                                         val centroid = event.calculateCentroid(useCurrent = true)
                                         val focalX = if (centroid != Offset.Unspecified) centroid.x - latestWidthPx * 0.5f else 0f
-                                        val focalY = if (centroid != Offset.Unspecified) centroid.y - latestHeightPx * 0.5f else 0f
+                                        val focalY = if (centroid != Offset.Unspecified) centroid.y - latestSafeCenterY else 0f
                                         latestOnTransform(zoomDelta, pan.x, pan.y, focalX, focalY, maxPanX, maxPanY)
                                         event.changes.forEach { if (it.positionChanged()) it.consume() }
                                     } else if (!isMultiTouch) {
@@ -916,14 +1017,25 @@ fun KolamStageCanvas(
                                                     val nearDot = findNearestDot(swx, swy, dots, maxDistGrid = 0.40f)
                                                     if (nearDot != null && nearDot != lastAnchorDot) {
                                                         val prevDot = lastAnchorDot
-                                                        if (prevDot != null &&
-                                                            abs(prevDot.x2 - nearDot.x2) + abs(prevDot.y2 - nearDot.y2) == 2
-                                                        ) {
-                                                            val bridgeGate = GateCoord(
-                                                                x2 = (prevDot.x2 + nearDot.x2) / 2,
-                                                                y2 = (prevDot.y2 + nearDot.y2) / 2
-                                                            )
-                                                            interactGateIfNeeded(bridgeGate)
+                                                        if (prevDot != null) {
+                                                            val dx2 = abs(prevDot.x2 - nearDot.x2)
+                                                            val dy2 = abs(prevDot.y2 - nearDot.y2)
+                                                            when {
+                                                                dx2 + dy2 == 2 -> {
+                                                                    val bridgeGate = GateCoord(
+                                                                        x2 = (prevDot.x2 + nearDot.x2) / 2,
+                                                                        y2 = (prevDot.y2 + nearDot.y2) / 2
+                                                                    )
+                                                                    interactGateIfNeeded(bridgeGate)
+                                                                }
+                                                                (dx2 == 1 && dy2 == 2) || (dx2 == 2 && dy2 == 1) -> {
+                                                                    val bridgeGate = GateCoord.staggered(
+                                                                        x4 = prevDot.x2 + nearDot.x2,
+                                                                        y4 = prevDot.y2 + nearDot.y2
+                                                                    )
+                                                                    interactGateIfNeeded(bridgeGate)
+                                                                }
+                                                            }
                                                         }
                                                         lastAnchorDot = nearDot
                                                     }
@@ -996,7 +1108,14 @@ fun KolamStageCanvas(
                 liveMarkerSnapClosed = liveMarkerSnapClosed,
                 markerEraserActive = markerEraserActive,
                 markerMirrorEnabled = markerMirrorEnabled,
-                markerDotClearanceEnabled = markerDotClearanceEnabled
+                markerDotClearanceEnabled = markerDotClearanceEnabled,
+                tracePracticeState = tracePracticeState,
+                dotCountMode = dotCountMode,
+                highlightedDotAxisIsRow = highlightedDotAxisIsRow,
+                highlightedDotLineKey = highlightedDotLineKey,
+                cachedRowCounts = cachedRowCounts,
+                cachedColCounts = cachedColCounts,
+                badgeTextPaint = badgeTextPaint
             )
         }
 
@@ -1016,7 +1135,9 @@ fun KolamStageCanvas(
                     }
                 }
 
-            val hoveredGateState = pointerState.hoveredGate?.let { g -> design.openGates[g] ?: true }
+            val hoveredGateState = pointerState.hoveredGate?.let { g ->
+                PrastaramEngine.isGateOpen(g, design.openGates)
+            }
             val borderCol = when {
                 activeTool == DrawCanvasTool.MARKER && markerEraserActive -> errorColor
                 liveMarkerSnapClosed -> EmeraldAligned
@@ -1181,7 +1302,14 @@ private fun DrawScope.drawKolamStageContent(
     liveMarkerSnapClosed: Boolean = false,
     markerEraserActive: Boolean = false,
     markerMirrorEnabled: Boolean = false,
-    markerDotClearanceEnabled: Boolean = true
+    markerDotClearanceEnabled: Boolean = true,
+    tracePracticeState: TracePracticeUiState? = null,
+    dotCountMode: LearnDotCountMode = LearnDotCountMode.OFF,
+    highlightedDotAxisIsRow: Boolean = true,
+    highlightedDotLineKey: Int? = null,
+    cachedRowCounts: List<DotLineCountInfo> = emptyList(),
+    cachedColCounts: List<DotLineCountInfo> = emptyList(),
+    badgeTextPaint: android.graphics.Paint? = null
 ) {
     val rad = design.rotationDegrees * PI.toFloat() / 180f
     val cosR = cos(rad)
@@ -1310,6 +1438,8 @@ private fun DrawScope.drawKolamStageContent(
         }
         val latticeDash = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()), 0f)
         for (site in geometry.gateSites) {
+            // Keep staggered Pulli canvases clean: only draw diagonal lattice guides for open staggered bridges
+            if (site.isStaggered && !PrastaramEngine.isGateOpen(site.coord, design.openGates)) continue
             val a = toScreen(site.dotA.worldX, site.dotA.worldY)
             val b = toScreen(site.dotB.worldX, site.dotB.worldY)
             drawLine(gridLineColor, a, b, strokeWidth = 1.65f, cap = StrokeCap.Round)
@@ -1460,9 +1590,15 @@ private fun DrawScope.drawKolamStageContent(
         val gateHalf = (effectiveScale * 0.145f).coerceIn(5.5.dp.toPx(), 13.dp.toPx())
         for (site in geometry.gateSites) {
             val isHighlighted = site.coord in hoveredPartners
+            val isOpen = PrastaramEngine.isGateOpen(site.coord, design.openGates)
+            // Only reveal closed staggered diagonal bridge nodes near an active finger touch or hover
+            if (site.isStaggered && !isOpen && !isHighlighted) {
+                val nearPointer = pointerState.isActive &&
+                    hypot(site.coord.worldX - pointerState.worldX, site.coord.worldY - pointerState.worldY) < 1.35f
+                if (!nearPointer) continue
+            }
 
             val pt = toScreen(site.coord.worldX, site.coord.worldY)
-            val isOpen = design.openGates[site.coord] ?: true
 
             val diamond = Path().apply {
                 moveTo(pt.x, pt.y - gateHalf)
@@ -1490,6 +1626,13 @@ private fun DrawScope.drawKolamStageContent(
                 val cHalf = gateHalf * 0.34f
                 drawLine(openCross, Offset(pt.x - cHalf, pt.y - cHalf), Offset(pt.x + cHalf, pt.y + cHalf), strokeWidth = 1.1f)
                 drawLine(openCross, Offset(pt.x + cHalf, pt.y - cHalf), Offset(pt.x - cHalf, pt.y + cHalf), strokeWidth = 1.1f)
+            } else if (site.isStaggered) {
+                // Staggered / Idai Pulli diagonal bridge gate (closed by default): subtle sleek node to avoid clutter
+                val stagFill = if (isDarkTheme) accentTertiary.copy(alpha = 0.10f) else accentTertiary.copy(alpha = 0.12f)
+                val stagStroke = if (isDarkTheme) accentTertiary.copy(alpha = 0.42f) else accentTertiary.copy(alpha = 0.52f)
+                drawPath(diamond, stagFill)
+                drawPath(diamond, stagStroke, style = Stroke(width = 1.25f))
+                drawCircle(color = stagStroke, radius = gateHalf * 0.22f, center = pt)
             } else {
                 drawPath(diamond, accentPrimary.copy(alpha = 0.26f))
                 drawPath(diamond, accentPrimary.copy(alpha = 0.88f), style = Stroke(width = 1.9f))
@@ -1652,7 +1795,138 @@ private fun DrawScope.drawKolamStageContent(
         )
     }
 
-    if (isLearnMode && boxPlayEnabled) {
+    if (isLearnMode && tracePracticeState?.enabled == true) {
+        val segments = tracePracticeState.segments
+        val activeIdx = tracePracticeState.currentSegmentIndex
+        val loopCount = geometry.loops.size
+
+        // 1. Render completed and upcoming Kolam loops
+        val completedLoops = mutableListOf<Pair<com.example.engine.KolamLoop, Float>>()
+        val upcomingLoops = mutableListOf<Pair<com.example.engine.KolamLoop, Float>>()
+        geometry.loops.forEachIndexed { idx, loop ->
+            when {
+                tracePracticeState.isCompleted || idx < activeIdx -> completedLoops.add(loop to 1f)
+                idx > activeIdx -> upcomingLoops.add(loop to 1f)
+            }
+        }
+        renderLoopPairs(pairs = upcomingLoops, alphaScale = 0.16f)
+        renderLoopPairs(pairs = completedLoops, alphaScale = 1f)
+
+        // 2. Render completed and upcoming marker strokes
+        val completedMarkers = mutableListOf<Pair<SampledMarkerStroke, Float>>()
+        val upcomingMarkers = mutableListOf<Pair<SampledMarkerStroke, Float>>()
+        geometry.markerStrokeMetrics.forEachIndexed { mIdx, marker ->
+            val segIdx = loopCount + mIdx
+            when {
+                tracePracticeState.isCompleted || segIdx < activeIdx -> completedMarkers.add(marker to 1f)
+                segIdx > activeIdx -> upcomingMarkers.add(marker to 1f)
+            }
+        }
+        renderMarkerPairs(pairs = upcomingMarkers, alphaScale = 0.16f)
+        renderMarkerPairs(pairs = completedMarkers, alphaScale = 1f)
+
+        // 3. Render active segment luminous dashed ghost guide + pulsing start beacon
+        if (!tracePracticeState.isCompleted) {
+            val activeSeg = segments.getOrNull(activeIdx)
+            if (activeSeg != null && activeSeg.waypoints.size >= 2) {
+                val guideColor = activeSeg.markerColorHex?.let { parseHexColor(it) }
+                    ?: loopColorForIndex(activeSeg.colorIndex)
+                val guidePath = Path().apply {
+                    val first = toScreen(activeSeg.waypoints[0].x, activeSeg.waypoints[0].y)
+                    moveTo(first.x, first.y)
+                    for (i in 1 until activeSeg.waypoints.size) {
+                        val p = toScreen(activeSeg.waypoints[i].x, activeSeg.waypoints[i].y)
+                        lineTo(p.x, p.y)
+                    }
+                    if (activeSeg.isClosedLoop) close()
+                }
+                val dashPhase = -((nowMs % 1400L).toFloat() / 1400f) * 20.dp.toPx()
+                val dashEffect = PathEffect.dashPathEffect(
+                    floatArrayOf(11.dp.toPx(), 9.dp.toPx()),
+                    dashPhase
+                )
+                drawPath(
+                    path = guidePath,
+                    color = guideColor.copy(alpha = 0.20f),
+                    style = Stroke(width = strokePx * 2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawPath(
+                    path = guidePath,
+                    color = guideColor.copy(alpha = 0.82f),
+                    style = Stroke(
+                        width = strokePx * 0.92f,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                        pathEffect = dashEffect
+                    )
+                )
+
+                // Pulsing start-point beacon + subtle direction pip
+                val startPt = toScreen(activeSeg.waypoints[0].x, activeSeg.waypoints[0].y)
+                val pulseWave = (sin(nowMs.toDouble() / 220.0).toFloat() * 0.5f + 0.5f)
+                val hintBoost = if (tracePracticeState.hintPulseToken > 0) 1.18f else 1f
+                val outerR = (10.dp.toPx() + pulseWave * 9.dp.toPx()) * hintBoost
+                drawCircle(
+                    color = accentPrimary.copy(alpha = 0.24f * (1f - pulseWave * 0.55f)),
+                    radius = outerR,
+                    center = startPt
+                )
+                drawCircle(
+                    color = accentPrimary,
+                    radius = 5.5.dp.toPx(),
+                    center = startPt
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = 2.6.dp.toPx(),
+                    center = startPt
+                )
+                val nextIdx = min(2, activeSeg.waypoints.lastIndex)
+                val nextPt = toScreen(activeSeg.waypoints[nextIdx].x, activeSeg.waypoints[nextIdx].y)
+                drawCircle(
+                    color = guideColor.copy(alpha = 0.85f),
+                    radius = 3.2.dp.toPx(),
+                    center = nextPt
+                )
+            }
+
+            // 4. Render live user chalk trail ribbon
+            val trail = tracePracticeState.userTrail
+            if (trail.size >= 2) {
+                val trailPath = Path().apply {
+                    val p0 = toScreen(trail[0].x, trail[0].y)
+                    moveTo(p0.x, p0.y)
+                    for (i in 1 until trail.size - 1) {
+                        val curr = trail[i]
+                        val next = trail[i + 1]
+                        val cPt = toScreen(curr.x, curr.y)
+                        val mPt = toScreen((curr.x + next.x) * 0.5f, (curr.y + next.y) * 0.5f)
+                        quadraticTo(cPt.x, cPt.y, mPt.x, mPt.y)
+                    }
+                    val last = toScreen(trail.last().x, trail.last().y)
+                    lineTo(last.x, last.y)
+                }
+                val trailColor = if (tracePracticeState.isCurrentlyOnPath) {
+                    EmeraldAligned
+                } else {
+                    StatusCaution
+                }
+                drawPath(
+                    path = trailPath,
+                    color = trailColor.copy(alpha = 0.24f),
+                    style = Stroke(width = strokePx * 2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawPath(
+                    path = trailPath,
+                    color = trailColor,
+                    style = Stroke(width = strokePx * 1.15f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                val tipScreen = toScreen(trail.last().x, trail.last().y)
+                drawCircle(color = trailColor.copy(alpha = 0.34f), radius = strokePx * 2.1f, center = tipScreen)
+                drawCircle(color = Color.White, radius = strokePx * 0.7f, center = tipScreen)
+            }
+        }
+    } else if (isLearnMode && boxPlayEnabled) {
         val boxCenterScreen = toScreen(boxCenterX, boxCenterY)
         val boxHalfPx = boxHalfSizeGrid * effectiveScale
         val left = boxCenterScreen.x - boxHalfPx
@@ -2060,6 +2334,171 @@ private fun DrawScope.drawKolamStageContent(
                 isCelebration = p.burstType == SplatterBurstType.SIKKU_CELEBRATION,
                 zoomBoost = zoomBoost
             )
+        }
+    }
+
+    // 9. Learn Dot Counter Overlay (Row & Column dot count badges + spotlighted 1..N dot numbering)
+    if (isLearnMode && !isLoupe && dotCountMode != LearnDotCountMode.OFF && design.dots.isNotEmpty() && badgeTextPaint != null) {
+        val showRows = dotCountMode == LearnDotCountMode.ROWS || dotCountMode == LearnDotCountMode.BOTH
+        val showCols = dotCountMode == LearnDotCountMode.COLUMNS || dotCountMode == LearnDotCountMode.BOTH
+        val rowAccent = accentPrimary
+        val colAccent = if (isDarkTheme) EmeraldAligned else Color(0xFF047857)
+        val pillBgNormal = if (isDarkTheme) Color(0xEE181A22) else Color(0xF5FFFFFF)
+        val pillTextOnFilled = Color.White
+
+        // 9a. Spotlight band & 1..N numbered dots when user selects a specific row or column
+        if (highlightedDotLineKey != null) {
+            val spotlightLine = if (highlightedDotAxisIsRow) {
+                cachedRowCounts.firstOrNull { it.lineKey == highlightedDotLineKey }
+            } else {
+                cachedColCounts.firstOrNull { it.lineKey == highlightedDotLineKey }
+            }
+            if (spotlightLine != null && spotlightLine.dots.isNotEmpty()) {
+                val spotColor = if (highlightedDotAxisIsRow) rowAccent else colAccent
+                val firstPt = toScreen(spotlightLine.dots.first().worldX, spotlightLine.dots.first().worldY)
+                val lastPt = toScreen(spotlightLine.dots.last().worldX, spotlightLine.dots.last().worldY)
+                val bandWidth = (effectiveScale * 0.42f).coerceIn(14.dp.toPx(), 32.dp.toPx())
+                if (spotlightLine.dots.size >= 2) {
+                    drawLine(
+                        color = spotColor.copy(alpha = if (isDarkTheme) 0.22f else 0.16f),
+                        start = firstPt,
+                        end = lastPt,
+                        strokeWidth = bandWidth,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = spotColor.copy(alpha = 0.72f),
+                        start = firstPt,
+                        end = lastPt,
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f)
+                    )
+                }
+
+                val numRadius = (effectiveScale * 0.22f).coerceIn(8.5.dp.toPx(), 13.5.dp.toPx())
+                badgeTextPaint.textSize = (numRadius * 1.15f).coerceIn(8.5.sp.toPx(), 13.sp.toPx())
+                badgeTextPaint.color = pillTextOnFilled.toArgb()
+                val textOffsetY = -(badgeTextPaint.descent() + badgeTextPaint.ascent()) * 0.5f
+
+                spotlightLine.dots.forEachIndexed { idx, dot ->
+                    val pt = toScreen(dot.worldX, dot.worldY)
+                    drawCircle(
+                        color = spotColor.copy(alpha = 0.26f),
+                        radius = numRadius * 1.45f,
+                        center = pt
+                    )
+                    drawCircle(
+                        color = spotColor,
+                        radius = numRadius,
+                        center = pt
+                    )
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.85f),
+                        radius = numRadius,
+                        center = pt,
+                        style = Stroke(width = 1.2.dp.toPx())
+                    )
+                    drawContext.canvas.nativeCanvas.drawText(
+                        "${idx + 1}",
+                        pt.x,
+                        pt.y + textOffsetY,
+                        badgeTextPaint
+                    )
+                }
+            }
+        }
+
+        // Helper to draw a crisp compact count pill with optional leader line
+        val pillH = (effectiveScale * 0.44f).coerceIn(14.dp.toPx(), 23.dp.toPx())
+        val fontSizePx = (pillH * 0.58f).coerceIn(8.5.sp.toPx(), 13.sp.toPx())
+        badgeTextPaint.textSize = fontSizePx
+        val pillTextOffsetY = -(badgeTextPaint.descent() + badgeTextPaint.ascent()) * 0.5f
+
+        fun drawCountBadge(
+            center: Offset,
+            anchorEdge: Offset,
+            countText: String,
+            accent: Color,
+            isSpotlighted: Boolean
+        ) {
+            drawLine(
+                color = accent.copy(alpha = if (isSpotlighted) 0.75f else 0.32f),
+                start = center,
+                end = anchorEdge,
+                strokeWidth = if (isSpotlighted) 1.8.dp.toPx() else 1.1.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            val textW = badgeTextPaint.measureText(countText)
+            val pillW = max(pillH, textW + pillH * 0.65f)
+            val corner = pillH * 0.5f
+            val topLeft = Offset(center.x - pillW * 0.5f, center.y - pillH * 0.5f)
+            val rectSize = Size(pillW, pillH)
+
+            drawRoundRect(
+                color = if (isSpotlighted) accent else pillBgNormal,
+                topLeft = topLeft,
+                size = rectSize,
+                cornerRadius = CornerRadius(corner, corner)
+            )
+            drawRoundRect(
+                color = if (isSpotlighted) Color.White.copy(alpha = 0.9f) else accent.copy(alpha = 0.78f),
+                topLeft = topLeft,
+                size = rectSize,
+                cornerRadius = CornerRadius(corner, corner),
+                style = Stroke(width = if (isSpotlighted) 1.6.dp.toPx() else 1.15.dp.toPx())
+            )
+            badgeTextPaint.color = if (isSpotlighted) pillTextOnFilled.toArgb() else accent.toArgb()
+            drawContext.canvas.nativeCanvas.drawText(
+                countText,
+                center.x,
+                center.y + pillTextOffsetY,
+                badgeTextPaint
+            )
+        }
+
+        // 9b. Row count badges on the left edge of every row
+        if (showRows) {
+            for (row in cachedRowCounts) {
+                val isSpot = highlightedDotAxisIsRow && highlightedDotLineKey == row.lineKey
+                val badgePos = toScreen(row.minOtherWorld - 0.80f, row.worldPos)
+                val edgePos = toScreen(row.minOtherWorld - 0.28f, row.worldPos)
+                drawCountBadge(
+                    center = badgePos,
+                    anchorEdge = edgePos,
+                    countText = "${row.dots.size}",
+                    accent = rowAccent,
+                    isSpotlighted = isSpot
+                )
+            }
+        }
+
+        // 9c. Column count badges along the top edge of every column (with smart stagger anti-overlap)
+        if (showCols) {
+            var staggerToggle = false
+            var prevCol: DotLineCountInfo? = null
+            for (col in cachedColCounts) {
+                val isCloseStaggeredNeighbor = prevCol != null &&
+                    abs(col.lineKey - prevCol.lineKey) == 1 &&
+                    abs(col.minOtherWorld - prevCol.minOtherWorld) < 0.55f
+                if (isCloseStaggeredNeighbor) {
+                    staggerToggle = !staggerToggle
+                } else {
+                    staggerToggle = false
+                }
+                val topOffset = if (staggerToggle) 1.24f else 0.80f
+                val isSpot = !highlightedDotAxisIsRow && highlightedDotLineKey == col.lineKey
+                val badgePos = toScreen(col.worldPos, col.minOtherWorld - topOffset)
+                val edgePos = toScreen(col.worldPos, col.minOtherWorld - 0.28f)
+                drawCountBadge(
+                    center = badgePos,
+                    anchorEdge = edgePos,
+                    countText = "${col.dots.size}",
+                    accent = colAccent,
+                    isSpotlighted = isSpot
+                )
+                prevCol = col
+            }
         }
     }
 }
@@ -2488,16 +2927,29 @@ private fun findNearestGate(
     sites: List<com.example.engine.GateSite>,
     maxDistGrid: Float
 ): GateCoord? {
-    var best: GateCoord? = null
-    var bestDist = maxDistGrid
+    var bestOrtho: GateCoord? = null
+    var bestOrthoDist = maxDistGrid
+    var bestStaggered: GateCoord? = null
+    var bestStaggeredDist = minOf(maxDistGrid, 0.34f)
     for (s in sites) {
         val d = hypot(wx - s.coord.worldX, wy - s.coord.worldY)
-        if (d < bestDist) {
-            bestDist = d
-            best = s.coord
+        if (s.isStaggered) {
+            if (d < bestStaggeredDist) {
+                bestStaggeredDist = d
+                bestStaggered = s.coord
+            }
+        } else {
+            if (d < bestOrthoDist) {
+                bestOrthoDist = d
+                bestOrtho = s.coord
+            }
         }
     }
-    return best
+    return when {
+        bestOrtho == null -> bestStaggered
+        bestStaggered != null && bestStaggeredDist < 0.24f && bestStaggeredDist < bestOrthoDist -> bestStaggered
+        else -> bestOrtho
+    }
 }
 
 private fun findNearestLoopHandle(

@@ -55,6 +55,7 @@ import com.google.ar.core.Coordinates2d
 import com.google.ar.core.Frame
 import com.google.ar.core.HitResult
 import com.google.ar.core.InstantPlacementPoint
+import com.google.ar.core.LightEstimate
 import com.google.ar.core.Plane
 import com.google.ar.core.Point
 import com.google.ar.core.Pose
@@ -194,24 +195,57 @@ fun ArCoreWorldSurface(
         )
     }
 
-    // Render high-resolution transparent Kolam (or uploaded photo / Pure 3D model) textures for all active AR instances
-    val instanceDesignKeys = remember(instances) {
+    // Render high-resolution transparent Kolam (or uploaded photo) textures only for changed instances/visual settings
+    val visualSettingsKey = remember(
+        settings.showDots,
+        settings.dotShape,
+        settings.dotColorHex,
+        settings.drawingPaletteMode,
+        settings.activeKolamPaletteId,
+        settings.chalkGlow
+    ) {
+        listOf(
+            settings.showDots,
+            settings.dotShape,
+            settings.dotColorHex,
+            settings.drawingPaletteMode,
+            settings.activeKolamPaletteId,
+            settings.chalkGlow
+        )
+    }
+    val instanceDesignKeys = remember(instances, visualSettingsKey) {
         instances.map { inst ->
-            listOf(
-                inst.id,
+            inst.id to listOf(
                 inst.design,
-                inst.overlayImagePath
+                inst.overlayImagePath,
+                if (inst.overlayImagePath == null) visualSettingsKey else null
             )
         }
     }
-    LaunchedEffect(instanceDesignKeys, settings) {
+    val renderedTextureCache = remember { HashMap<String, Pair<Any, Bitmap>>() }
+    LaunchedEffect(instanceDesignKeys) {
+        val snapshotInstances = instances.toList()
+        val snapshotSettings = settings
+        val snapshotKeyMap = instanceDesignKeys.toMap()
         val bitmaps = withContext(Dispatchers.Default) {
-            instances.associate { inst ->
-                val bmp = inst.overlayImagePath?.let { path ->
-                    renderUploadedPhotoTextureBitmap(path)
-                } ?: renderKolamTextureBitmap(inst.design, settings)
-                inst.id to bmp
+            val activeIds = snapshotInstances.mapTo(HashSet()) { it.id }
+            val result = LinkedHashMap<String, Bitmap>(snapshotInstances.size)
+            for (inst in snapshotInstances) {
+                val key = snapshotKeyMap[inst.id] ?: continue
+                val cached = renderedTextureCache[inst.id]
+                val bmp = if (cached != null && cached.first == key && !cached.second.isRecycled) {
+                    cached.second
+                } else {
+                    val fresh = inst.overlayImagePath?.let { path ->
+                        renderUploadedPhotoTextureBitmap(path)
+                    } ?: renderKolamTextureBitmap(inst.design, snapshotSettings)
+                    renderedTextureCache[inst.id] = key to fresh
+                    fresh
+                }
+                result[inst.id] = bmp
             }
+            renderedTextureCache.keys.retainAll(activeIds)
+            result
         }
         renderer.setInstanceBitmaps(bitmaps)
     }
@@ -475,6 +509,22 @@ private class ArCoreWorldGlRenderer(
     private var quadMvpUniform = 0
     private var quadTexUniform = 0
     private var quadOpacityUniform = 0
+    private var quadLightColorUniform = 0
+
+    // Smoothed ARCore environmental lighting color (RGB multiplier for natural floor/wall integration)
+    private val smoothedLightRgb = floatArrayOf(1f, 1f, 1f)
+    private val lightColorScratch = FloatArray(4)
+
+    // Reusable GL-thread scratch buffers to avoid per-frame native/heap allocations
+    private var planeVertsScratch = FloatArray(192)
+    private var planeVertsBuffer: FloatBuffer = createFloatBuffer(planeVertsScratch)
+    private val quadCornerVectors = arrayOf(
+        floatArrayOf(-BASE_HALF_EXTENT_METERS, 0f, -BASE_HALF_EXTENT_METERS, 1f),
+        floatArrayOf(+BASE_HALF_EXTENT_METERS, 0f, -BASE_HALF_EXTENT_METERS, 1f),
+        floatArrayOf(+BASE_HALF_EXTENT_METERS, 0f, +BASE_HALF_EXTENT_METERS, 1f),
+        floatArrayOf(-BASE_HALF_EXTENT_METERS, 0f, +BASE_HALF_EXTENT_METERS, 1f)
+    )
+    private val clipScratch = FloatArray(4)
 
     // Reusable buffers & matrices (GL thread only)
     private val bgQuadCoords: FloatBuffer = createFloatBuffer(
@@ -691,6 +741,7 @@ private class ArCoreWorldGlRenderer(
         quadMvpUniform = GLES20.glGetUniformLocation(quadProgram, "uMvpMatrix")
         quadTexUniform = GLES20.glGetUniformLocation(quadProgram, "uTexture")
         quadOpacityUniform = GLES20.glGetUniformLocation(quadProgram, "uOpacity")
+        quadLightColorUniform = GLES20.glGetUniformLocation(quadProgram, "uLightColor")
 
         bgTexCoordsInitialized = false
 
@@ -777,6 +828,18 @@ private class ArCoreWorldGlRenderer(
             camera.getViewMatrix(viewMatrix, 0)
             camera.getProjectionMatrix(projMatrix, 0, 0.05f, 100.0f)
             Matrix.multiplyMM(viewProjMatrix, 0, projMatrix, 0, viewMatrix, 0)
+
+            // Smoothly adapt Kolam chalk tint/brightness to real room lighting while keeping chalk crisp
+            val lightEstimate = frame.lightEstimate
+            if (lightEstimate.state == LightEstimate.State.VALID) {
+                lightEstimate.getColorCorrection(lightColorScratch, 0)
+                val targetR = (0.55f + lightColorScratch[0] * 0.48f).coerceIn(0.78f, 1.14f)
+                val targetG = (0.55f + lightColorScratch[1] * 0.48f).coerceIn(0.78f, 1.14f)
+                val targetB = (0.55f + lightColorScratch[2] * 0.48f).coerceIn(0.78f, 1.14f)
+                smoothedLightRgb[0] += (targetR - smoothedLightRgb[0]) * 0.12f
+                smoothedLightRgb[1] += (targetG - smoothedLightRgb[1]) * 0.12f
+                smoothedLightRgb[2] += (targetB - smoothedLightRgb[2]) * 0.12f
+            }
 
             // Auto-materialize independent world anchors for newly added/duplicated instances
             val referenceEntry = instanceAnchors.values.firstOrNull {
@@ -900,7 +963,7 @@ private class ArCoreWorldGlRenderer(
 
             // 4. Render detected planes & center reticle while scanning/unlocked
             val showPlaneGuides = currentShowGrid && (instanceAnchors.isEmpty() || !currentSurfaceLocked)
-            if (showPlaneGuides) {
+            if (showPlaneGuides && trackedPlanes.isNotEmpty()) {
                 GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
                 for (plane in trackedPlanes) {
                     drawDetectedPlane(plane)
@@ -1265,7 +1328,14 @@ private class ArCoreWorldGlRenderer(
         val vertexCount = polygon.limit() / 2
         if (vertexCount < 3) return
 
-        val verts = FloatArray((vertexCount + 2) * 3)
+        val neededFloats = (vertexCount + 2) * 3
+        if (planeVertsScratch.size < neededFloats) {
+            planeVertsScratch = FloatArray(neededFloats)
+            planeVertsBuffer = ByteBuffer.allocateDirect(neededFloats * 4)
+                .order(ByteOrder.nativeOrder())
+                .asFloatBuffer()
+        }
+        val verts = planeVertsScratch
         verts[0] = 0f
         verts[1] = 0.0005f
         verts[2] = 0f
@@ -1280,7 +1350,10 @@ private class ArCoreWorldGlRenderer(
         verts[closeBase + 1] = 0.0005f
         verts[closeBase + 2] = polygon.get(1)
 
-        val buf = createFloatBuffer(verts)
+        val buf = planeVertsBuffer
+        buf.clear()
+        buf.put(verts, 0, neededFloats)
+        buf.position(0)
         plane.centerPose.toMatrix(modelMatrix, 0)
         Matrix.multiplyMM(mvpMatrix, 0, viewProjMatrix, 0, modelMatrix, 0)
 
@@ -1507,6 +1580,12 @@ private class ArCoreWorldGlRenderer(
         GLES20.glUseProgram(quadProgram)
         GLES20.glUniformMatrix4fv(quadMvpUniform, 1, false, mvpMatrix, 0)
         GLES20.glUniform1f(quadOpacityUniform, instance.opacity.coerceIn(0.10f, 1.0f))
+        GLES20.glUniform3f(
+            quadLightColorUniform,
+            smoothedLightRgb[0],
+            smoothedLightRgb[1],
+            smoothedLightRgb[2]
+        )
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId)
@@ -1527,20 +1606,13 @@ private class ArCoreWorldGlRenderer(
     }
 
     private fun computeProjectedQuadRect(mvp: FloatArray): RectF? {
-        val h = BASE_HALF_EXTENT_METERS
-        val corners = arrayOf(
-            floatArrayOf(-h, 0f, -h, 1f),
-            floatArrayOf(+h, 0f, -h, 1f),
-            floatArrayOf(+h, 0f, +h, 1f),
-            floatArrayOf(-h, 0f, +h, 1f)
-        )
-        val clip = FloatArray(4)
+        val clip = clipScratch
         var minX = Float.POSITIVE_INFINITY
         var maxX = Float.NEGATIVE_INFINITY
         var minY = Float.POSITIVE_INFINITY
         var maxY = Float.NEGATIVE_INFINITY
         var anyInFront = false
-        for (c in corners) {
+        for (c in quadCornerVectors) {
             Matrix.multiplyMV(clip, 0, mvp, 0, c, 0)
             val w = clip[3]
             if (w <= 0.01f) continue
@@ -1720,11 +1792,12 @@ private class ArCoreWorldGlRenderer(
             precision mediump float;
             uniform sampler2D uTexture;
             uniform float uOpacity;
+            uniform vec3 uLightColor;
             varying vec2 vTexCoord;
             void main() {
                 vec4 tex = texture2D(uTexture, vTexCoord);
                 if (tex.a < 0.01) discard;
-                gl_FragColor = tex * uOpacity;
+                gl_FragColor = vec4(tex.rgb * uLightColor, tex.a) * uOpacity;
             }
         """
 

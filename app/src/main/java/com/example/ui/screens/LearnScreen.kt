@@ -41,16 +41,23 @@ import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Gesture
+import androidx.compose.material.icons.rounded.Grid3x3
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
@@ -59,6 +66,7 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -70,7 +78,9 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -100,11 +110,17 @@ import com.example.engine.BoxPlayEngine
 import com.example.engine.FloorAlignmentMode
 import com.example.engine.StepDivisionMode
 import com.example.ui.KolamViewModel
+import com.example.ui.LearnDotCountMode
+import com.example.ui.TracePracticeUiState
 import com.example.ui.components.ExploreKolamSection
 import com.example.ui.components.KolamStageCanvas
+import com.example.ui.components.computeColumnDotCounts
+import com.example.ui.components.computeRowDotCounts
+import com.example.ui.theme.EmeraldAligned
 import com.example.ui.theme.M3IconBadge
 import com.example.ui.theme.M3Motion
 import com.example.ui.theme.RobotoMonoFontFamily
+import com.example.ui.theme.StatusCaution
 import com.example.ui.theme.glassBorderColor
 import com.example.ui.theme.glassChipColor
 import com.example.ui.theme.glassPanelColor
@@ -127,6 +143,7 @@ fun LearnScreen(
     val geometry by viewModel.geometry.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val learnState by viewModel.learnState.collectAsStateWithLifecycle()
+    val tracePracticeState by viewModel.tracePracticeState.collectAsStateWithLifecycle()
     val showExplore by viewModel.homeExploreSelected.collectAsStateWithLifecycle()
     val openedPracticeFromExplore by viewModel.openedPracticeFromExplore.collectAsStateWithLifecycle()
     val exploreEntries by viewModel.exploreEntries.collectAsStateWithLifecycle()
@@ -136,16 +153,27 @@ fun LearnScreen(
     LaunchedEffect(showExplore) {
         if (showExplore) {
             if (learnState.hideUi) viewModel.setLearnHideUi(false)
+            if (tracePracticeState.enabled) viewModel.setTracePracticeEnabled(false)
             viewModel.loadExploreCatalogIfNeeded()
         }
     }
 
-    BackHandler(enabled = !showExplore && learnState.hideUi) {
+    LaunchedEffect(design.id) {
+        if (tracePracticeState.enabled) {
+            viewModel.restartTracePractice()
+        }
+    }
+
+    BackHandler(enabled = !showExplore && tracePracticeState.enabled) {
+        viewModel.setTracePracticeEnabled(false)
+    }
+
+    BackHandler(enabled = !showExplore && !tracePracticeState.enabled && learnState.hideUi) {
         viewModel.setLearnHideUi(false)
     }
 
     BackHandler(
-        enabled = !showExplore && !learnState.hideUi &&
+        enabled = !showExplore && !tracePracticeState.enabled && !learnState.hideUi &&
             (openedPracticeFromExplore || (settings.homeQuickToggleEnabled && settings.homeStartTab == HomeStartTab.EXPLORE))
     ) {
         viewModel.setHomeExploreSelected(true)
@@ -167,6 +195,9 @@ fun LearnScreen(
     val currentPart = (learnState.progress * totalParts).roundToInt().coerceIn(0, totalParts)
 
     val showHudCard = settings.topPatternInfo || settings.geometricAnalysis
+    val rowDotCounts = remember(design.dots) { computeRowDotCounts(design.dots) }
+    val colDotCounts = remember(design.dots) { computeColumnDotCounts(design.dots) }
+    val isDotCounterVisible = learnState.dotCountMode != LearnDotCountMode.OFF && !learnState.hideUi && !tracePracticeState.enabled
 
     BoxWithConstraints(
         modifier = modifier
@@ -177,9 +208,11 @@ fun LearnScreen(
         val topSafeClearance = if (learnState.hideUi) {
             if (isCompactHeight) 12.dp else 24.dp
         } else if (isCompactHeight) {
-            topBarInsetPadding.calculateTopPadding() + 56.dp
+            topBarInsetPadding.calculateTopPadding() + (if (isDotCounterVisible) 104.dp else 56.dp)
         } else {
-            topBarInsetPadding.calculateTopPadding() + (if (showHudCard) 172.dp else 104.dp)
+            topBarInsetPadding.calculateTopPadding() +
+                (if (showHudCard) 172.dp else 104.dp) +
+                (if (isDotCounterVisible) 58.dp else 0.dp)
         }
         val bottomSafeClearance = if (isCompactHeight) {
             bottomNavInsetPadding.calculateBottomPadding() +
@@ -286,7 +319,7 @@ fun LearnScreen(
                     panY = learnState.panY,
                     isLearnMode = true,
                     playbackProgress = effectiveProgress,
-                    boxPlayEnabled = settings.boxPlayEnabled && !learnState.isHoldingFullPreview,
+                    boxPlayEnabled = settings.boxPlayEnabled && !learnState.isHoldingFullPreview && !tracePracticeState.enabled,
                     boxCenterX = learnState.boxCenterX,
                     boxCenterY = learnState.boxCenterY,
                     boxHalfSizeGrid = learnState.boxHalfSizeGrid,
@@ -295,13 +328,19 @@ fun LearnScreen(
                     onMoveBox = { dx, dy -> viewModel.moveBoxBy(dx, dy) },
                     onResizeBox = { delta -> viewModel.resizeBoxBy(delta) },
                     onLongPressPreview = { holding -> viewModel.setHoldingFullPreview(holding) },
-                    onStageTap = { viewModel.togglePlayPause() },
+                    onStageTap = { if (!tracePracticeState.enabled) viewModel.togglePlayPause() },
                     showGridLines = true,
                     showSymmetryGuides = false,
                     onTransformGesture = { z, dx, dy, fx, fy, maxPx, maxPy ->
                         viewModel.updateLearnTransform(z, dx, dy, fx, fy, maxPx, maxPy)
                     },
                     onDoubleTapResetZoom = { viewModel.adjustLearnZoom(1f, reset = true) },
+                    tracePracticeState = tracePracticeState,
+                    onTracePoint = { wx, wy -> viewModel.appendTracePracticePoint(wx, wy) },
+                    onTraceStrokeEnd = { viewModel.finishTracePracticeStroke() },
+                    dotCountMode = learnState.dotCountMode,
+                    highlightedDotAxisIsRow = learnState.highlightedDotAxisIsRow,
+                    highlightedDotLineKey = learnState.highlightedDotLineKey,
                     topSafePadding = topSafeClearance,
                     bottomSafePadding = bottomSafeClearance,
                     modifier = Modifier.fillMaxSize()
@@ -445,18 +484,60 @@ fun LearnScreen(
                             .horizontalScroll(rememberScrollState())
                     ) {
                         FilterChip(
-                            selected = settings.boxPlayEnabled,
-                            onClick = { viewModel.toggleBoxPlayQuick() },
-                            label = { Text(if (settings.boxPlayEnabled) "Box On" else "Box", maxLines = 1) },
-                            leadingIcon = { Icon(Icons.Rounded.CropFree, contentDescription = "Toggle Box Play focus", modifier = Modifier.size(15.dp)) },
+                            selected = tracePracticeState.enabled,
+                            onClick = { viewModel.setTracePracticeEnabled(!tracePracticeState.enabled) },
+                            label = { Text(if (tracePracticeState.enabled) "Tracing" else "Trace", maxLines = 1) },
+                            leadingIcon = { Icon(Icons.Rounded.Gesture, contentDescription = "Toggle guided trace practice", modifier = Modifier.size(15.dp)) },
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = panelSurfaceColor,
-                                selectedContainerColor = colorScheme.secondaryContainer,
-                                selectedLabelColor = colorScheme.onSecondaryContainer,
+                                selectedContainerColor = colorScheme.primaryContainer,
+                                selectedLabelColor = colorScheme.onPrimaryContainer,
                                 selectedLeadingIconColor = colorScheme.primary
                             ),
-                            modifier = Modifier.height(34.dp).testTag("learn_box_play_toggle")
+                            modifier = Modifier.height(34.dp).testTag("learn_trace_practice_toggle")
                         )
+                        if (!tracePracticeState.enabled) {
+                            FilterChip(
+                                selected = learnState.dotCountMode != LearnDotCountMode.OFF,
+                                onClick = { viewModel.cycleLearnDotCountMode() },
+                                label = {
+                                    Text(
+                                        text = if (learnState.dotCountMode == LearnDotCountMode.OFF) {
+                                            "Dots"
+                                        } else {
+                                            learnState.dotCountMode.shortLabel
+                                        },
+                                        maxLines = 1
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Grid3x3,
+                                        contentDescription = "Count dots by row or column",
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = panelSurfaceColor,
+                                    selectedContainerColor = colorScheme.tertiaryContainer,
+                                    selectedLabelColor = colorScheme.onTertiaryContainer,
+                                    selectedLeadingIconColor = colorScheme.tertiary
+                                ),
+                                modifier = Modifier.height(34.dp).testTag("learn_dot_count_toggle")
+                            )
+                            FilterChip(
+                                selected = settings.boxPlayEnabled,
+                                onClick = { viewModel.toggleBoxPlayQuick() },
+                                label = { Text(if (settings.boxPlayEnabled) "Box On" else "Box", maxLines = 1) },
+                                leadingIcon = { Icon(Icons.Rounded.CropFree, contentDescription = "Toggle Box Play focus", modifier = Modifier.size(15.dp)) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = panelSurfaceColor,
+                                    selectedContainerColor = colorScheme.secondaryContainer,
+                                    selectedLabelColor = colorScheme.onSecondaryContainer,
+                                    selectedLeadingIconColor = colorScheme.primary
+                                ),
+                                modifier = Modifier.height(34.dp).testTag("learn_box_play_toggle")
+                            )
                         val spdLabel = when {
                             learnState.speed < 0.75f -> "0.5x"
                             learnState.speed < 1.5f -> "1x"
@@ -507,6 +588,7 @@ fun LearnScreen(
                             ),
                             modifier = Modifier.height(34.dp).testTag("learn_hide_ui_chip")
                         )
+                        }
                     }
                 }
 
@@ -593,7 +675,7 @@ fun LearnScreen(
                     }
                 }
 
-                // Playback FilterChip Strip
+                // Playback & Trace Mode FilterChip Strip
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -601,6 +683,62 @@ fun LearnScreen(
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
                 ) {
+                    FilterChip(
+                        selected = tracePracticeState.enabled,
+                        onClick = { viewModel.setTracePracticeEnabled(!tracePracticeState.enabled) },
+                        label = {
+                            Text(
+                                text = if (tracePracticeState.enabled) "Trace On" else "Trace Practice",
+                                maxLines = 1
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Gesture,
+                                contentDescription = "Toggle interactive guided trace practice",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = panelSurfaceColor,
+                            selectedContainerColor = colorScheme.primaryContainer,
+                            selectedLabelColor = colorScheme.onPrimaryContainer,
+                            selectedLeadingIconColor = colorScheme.primary
+                        ),
+                        modifier = Modifier.testTag("learn_trace_practice_toggle")
+                    )
+
+                    if (!tracePracticeState.enabled) {
+                    FilterChip(
+                        selected = learnState.dotCountMode != LearnDotCountMode.OFF,
+                        onClick = { viewModel.cycleLearnDotCountMode() },
+                        label = {
+                            Text(
+                                text = when (learnState.dotCountMode) {
+                                    LearnDotCountMode.OFF -> "Count Dots"
+                                    LearnDotCountMode.ROWS -> "Dots: Rows"
+                                    LearnDotCountMode.COLUMNS -> "Dots: Cols"
+                                    LearnDotCountMode.BOTH -> "Dots: R+C"
+                                },
+                                maxLines = 1
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Grid3x3,
+                                contentDescription = "Toggle row and column dot counter",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = panelSurfaceColor,
+                            selectedContainerColor = colorScheme.tertiaryContainer,
+                            selectedLabelColor = colorScheme.onTertiaryContainer,
+                            selectedLeadingIconColor = colorScheme.tertiary
+                        ),
+                        modifier = Modifier.testTag("learn_dot_count_toggle")
+                    )
+
                     FilterChip(
                         selected = settings.boxPlayEnabled,
                         onClick = { viewModel.toggleBoxPlayQuick() },
@@ -748,6 +886,7 @@ fun LearnScreen(
                         ),
                         modifier = Modifier.testTag("learn_hide_ui_chip")
                     )
+                    }
                 }
 
                 if (learnState.isHoldingFullPreview) {
@@ -767,6 +906,170 @@ fun LearnScreen(
                                 color = colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                             )
+                        }
+                    }
+                }
+            }
+
+            // Interactive Row & Column Dot Count Inspector Bar (visible when Count Dots is enabled)
+            AnimatedVisibility(
+                visible = !showExplore && isDotCounterVisible && design.dots.isNotEmpty(),
+                enter = M3Motion.panelEnter(motionScheme, Alignment.Top),
+                exit = M3Motion.panelExit(motionScheme, Alignment.Top)
+            ) {
+                val activeSpotlightText = remember(
+                    learnState.highlightedDotAxisIsRow,
+                    learnState.highlightedDotLineKey,
+                    rowDotCounts,
+                    colDotCounts
+                ) {
+                    val key = learnState.highlightedDotLineKey ?: return@remember null
+                    if (learnState.highlightedDotAxisIsRow) {
+                        rowDotCounts.firstOrNull { it.lineKey == key }?.let { r ->
+                            "Row ${r.index} · ${r.dots.size} Dot${if (r.dots.size == 1) "" else "s"}"
+                        }
+                    } else {
+                        colDotCounts.firstOrNull { it.lineKey == key }?.let { c ->
+                            "Col ${c.index} · ${c.dots.size} Dot${if (c.dots.size == 1) "" else "s"}"
+                        }
+                    }
+                }
+
+                Surface(
+                    color = panelSurfaceColor,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, borderStrokeColor),
+                    tonalElevation = if (transparentTheme) 0.dp else 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("learn_dot_count_bar")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        // Quick Axis Switcher (Rows / Cols / Both)
+                        listOf(
+                            LearnDotCountMode.ROWS to "Rows",
+                            LearnDotCountMode.COLUMNS to "Cols",
+                            LearnDotCountMode.BOTH to "Both"
+                        ).forEach { (mode, label) ->
+                            val selected = learnState.dotCountMode == mode
+                            Surface(
+                                color = if (selected) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh,
+                                contentColor = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { viewModel.setLearnDotCountMode(mode) }
+                                    .testTag("learn_dot_count_mode_${mode.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+
+                        // Spotlight readout or total summary pill
+                        Surface(
+                            color = if (activeSpotlightText != null) colorScheme.tertiaryContainer else colorScheme.surfaceContainer,
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = activeSpotlightText
+                                    ?: "${rowDotCounts.size}R × ${colDotCounts.size}C · ${design.dots.size} Pulli",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (activeSpotlightText != null) colorScheme.onTertiaryContainer else colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+
+                        // Tappable Row count chips (e.g., R1: 5)
+                        if (learnState.dotCountMode == LearnDotCountMode.ROWS || learnState.dotCountMode == LearnDotCountMode.BOTH) {
+                            rowDotCounts.forEach { row ->
+                                val isSpot = learnState.highlightedDotAxisIsRow && learnState.highlightedDotLineKey == row.lineKey
+                                Surface(
+                                    color = if (isSpot) colorScheme.primary else colorScheme.surfaceContainerHigh,
+                                    contentColor = if (isSpot) colorScheme.onPrimary else colorScheme.onSurface,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (isSpot) colorScheme.primary else colorScheme.primary.copy(alpha = 0.35f)
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { viewModel.toggleHighlightedDotLine(isRow = true, lineKey = row.lineKey) }
+                                        .testTag("learn_row_count_chip_${row.index}")
+                                ) {
+                                    Text(
+                                        text = "R${row.index}: ${row.dots.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = RobotoMonoFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Tappable Column count chips (e.g., C1: 5)
+                        if (learnState.dotCountMode == LearnDotCountMode.COLUMNS || learnState.dotCountMode == LearnDotCountMode.BOTH) {
+                            colDotCounts.forEach { col ->
+                                val isSpot = !learnState.highlightedDotAxisIsRow && learnState.highlightedDotLineKey == col.lineKey
+                                Surface(
+                                    color = if (isSpot) EmeraldAligned else colorScheme.surfaceContainerHigh,
+                                    contentColor = if (isSpot) Color.White else colorScheme.onSurface,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (isSpot) EmeraldAligned else EmeraldAligned.copy(alpha = 0.45f)
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { viewModel.toggleHighlightedDotLine(isRow = false, lineKey = col.lineKey) }
+                                        .testTag("learn_col_count_chip_${col.index}")
+                                ) {
+                                    Text(
+                                        text = "C${col.index}: ${col.dots.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = RobotoMonoFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Dismiss Dot Counter button
+                        Surface(
+                            color = colorScheme.surfaceContainerHigh,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .clickable { viewModel.setLearnDotCountMode(LearnDotCountMode.OFF) }
+                                .testTag("learn_dot_count_close_btn")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Hide dot counts",
+                                    tint = colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -796,6 +1099,21 @@ fun LearnScreen(
                         vertical = if (isCompactHeight) 4.dp else if (learnState.hideUi) 10.dp else 8.dp
                     )
             ) {
+                if (tracePracticeState.enabled) {
+                    GuidedTracePracticeBottomCard(
+                        state = tracePracticeState,
+                        panelSurfaceColor = panelSurfaceColor,
+                        chipSurfaceColor = chipSurfaceColor,
+                        borderStrokeColor = borderStrokeColor,
+                        transparentTheme = transparentTheme,
+                        onResetStep = { viewModel.resetCurrentTraceStep() },
+                        onHint = { viewModel.triggerTraceHintPulse() },
+                        onSkipStep = { viewModel.skipCurrentTraceStep() },
+                        onRestartAll = { viewModel.restartTracePractice() },
+                        onShareVideo = { viewModel.setShowVideoSheet(true) },
+                        onExitTrace = { viewModel.setTracePracticeEnabled(false) }
+                    )
+                } else {
                 AnimatedVisibility(
                     visible = settings.boxPlayEnabled && !learnState.hideUi,
                     enter = M3Motion.panelEnter(motionScheme, Alignment.Bottom),
@@ -1410,6 +1728,242 @@ fun LearnScreen(
                                 )
                             }
                         }
+                    }
+                }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun GuidedTracePracticeBottomCard(
+    state: TracePracticeUiState,
+    panelSurfaceColor: Color,
+    chipSurfaceColor: Color,
+    borderStrokeColor: Color,
+    transparentTheme: Boolean,
+    onResetStep: () -> Unit,
+    onHint: () -> Unit,
+    onSkipStep: () -> Unit,
+    onRestartAll: () -> Unit,
+    onShareVideo: () -> Unit,
+    onExitTrace: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val totalSteps = state.segments.size.coerceAtLeast(1)
+    val currentStep = (state.currentSegmentIndex + 1).coerceIn(1, totalSteps)
+
+    Surface(
+        color = panelSurfaceColor,
+        contentColor = colorScheme.onSurface,
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, borderStrokeColor),
+        tonalElevation = if (transparentTheme) 0.dp else 4.dp,
+        modifier = Modifier
+            .widthIn(max = 560.dp)
+            .fillMaxWidth()
+            .m3SpringBounds()
+            .testTag("learn_trace_practice_hud")
+    ) {
+        if (state.isCompleted) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    M3IconBadge(
+                        icon = Icons.Rounded.AutoAwesome,
+                        contentDescription = "Trace practice complete",
+                        containerColor = colorScheme.primaryContainer,
+                        contentColor = colorScheme.onPrimaryContainer,
+                        size = 40.dp,
+                        iconSize = 20.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = state.masteryTier.label,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${state.overallScorePercent}% average precision · All $totalSteps strokes mastered",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        color = EmeraldAligned.copy(alpha = 0.16f),
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = "${state.overallScorePercent}%",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontFamily = RobotoMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldAligned,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FilledTonalButton(
+                        onClick = onRestartAll,
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("learn_trace_again_button")
+                    ) {
+                        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Trace Again", maxLines = 1)
+                    }
+                    Button(
+                        onClick = onShareVideo,
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("learn_trace_share_video_button")
+                    ) {
+                        Icon(Icons.Rounded.Movie, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share Video", maxLines = 1)
+                    }
+                }
+            }
+        } else {
+            val accColor = if (state.isCurrentlyOnPath) EmeraldAligned else StatusCaution
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    M3IconBadge(
+                        icon = Icons.Rounded.Gesture,
+                        contentDescription = "Guided trace",
+                        containerColor = colorScheme.primaryContainer,
+                        contentColor = colorScheme.onPrimaryContainer,
+                        size = 34.dp,
+                        iconSize = 18.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Stroke $currentStep of $totalSteps",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (state.userTrail.isEmpty()) {
+                                "Start at the pulsing beacon and trace the dashed loop"
+                            } else if (state.isCurrentlyOnPath) {
+                                "Steady hand · ${(state.liveCoverage * 100f).roundToInt()}% traced"
+                            } else {
+                                "Drift detected · Guide back onto the dashed path"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        color = accColor.copy(alpha = 0.16f),
+                        shape = CircleShape,
+                        modifier = Modifier.testTag("learn_trace_accuracy_badge")
+                    ) {
+                        Text(
+                            text = "${state.liveAccuracyPercent}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontFamily = RobotoMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            color = accColor,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
+                LinearWavyProgressIndicator(
+                    progress = { state.liveCoverage.coerceIn(0f, 1f) },
+                    color = accColor,
+                    trackColor = colorScheme.surfaceContainerHighest,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .testTag("learn_trace_coverage_progress")
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        onClick = onResetStep,
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("learn_trace_reset_step_button")
+                    ) {
+                        Icon(Icons.Rounded.Replay, contentDescription = "Reset stroke", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Reset", maxLines = 1)
+                    }
+                    FilledTonalButton(
+                        onClick = onHint,
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("learn_trace_hint_button")
+                    ) {
+                        Icon(Icons.Rounded.Lightbulb, contentDescription = "Pulse start hint", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Hint", maxLines = 1)
+                    }
+                    FilledTonalButton(
+                        onClick = onSkipStep,
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("learn_trace_skip_step_button")
+                    ) {
+                        Icon(Icons.Rounded.SkipNext, contentDescription = "Skip stroke", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Skip", maxLines = 1)
+                    }
+                    FilledTonalIconButton(
+                        onClick = onExitTrace,
+                        shapes = IconButtonDefaults.shapes(),
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = chipSurfaceColor,
+                            contentColor = colorScheme.onSurfaceVariant
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("learn_trace_exit_button")
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Exit trace practice", modifier = Modifier.size(20.dp))
                     }
                 }
             }

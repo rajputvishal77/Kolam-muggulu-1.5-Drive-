@@ -55,6 +55,9 @@ import com.example.engine.SplatterColorSource
 import com.example.engine.SplatterStyleConfig
 import com.example.engine.StepDivisionMode
 import com.example.engine.SymmetryClass
+import com.example.engine.TraceGuideSegment
+import com.example.engine.TraceMasteryTier
+import com.example.engine.TracePracticeEngine
 import com.example.ui.util.KolamHaptics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -118,6 +121,13 @@ data class SplatterParticle(
     val lifetimeMs: Long = burstType.lifetimeMs
 )
 
+enum class LearnDotCountMode(val label: String, val shortLabel: String) {
+    OFF("Count Dots", "Dots"),
+    ROWS("Rows", "Rows"),
+    COLUMNS("Cols", "Cols"),
+    BOTH("Rows & Cols", "R+C")
+}
+
 data class LearnPlaybackState(
     val isPlaying: Boolean = false,
     val progress: Float = 1f, // 0f..1f
@@ -133,7 +143,25 @@ data class LearnPlaybackState(
     val boxHalfSizeGrid: Float = 1.7f,
     val boxPreset: BoxPreset = BoxPreset.FREE,
     val boxLocked: Boolean = false,
-    val hideUi: Boolean = false
+    val hideUi: Boolean = false,
+    val dotCountMode: LearnDotCountMode = LearnDotCountMode.OFF,
+    val highlightedDotAxisIsRow: Boolean = true,
+    val highlightedDotLineKey: Int? = null
+)
+
+data class TracePracticeUiState(
+    val enabled: Boolean = false,
+    val segments: List<TraceGuideSegment> = emptyList(),
+    val currentSegmentIndex: Int = 0,
+    val userTrail: List<GridPoint> = emptyList(),
+    val liveCoverage: Float = 0f,
+    val liveAccuracyPercent: Int = 100,
+    val isCurrentlyOnPath: Boolean = true,
+    val completedScores: List<Int> = emptyList(),
+    val isCompleted: Boolean = false,
+    val overallScorePercent: Int = 0,
+    val masteryTier: TraceMasteryTier = TraceMasteryTier.GREAT,
+    val hintPulseToken: Int = 0
 )
 
 data class DrawUiState(
@@ -293,6 +321,9 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
     private val _learnState = MutableStateFlow(LearnPlaybackState())
     val learnState: StateFlow<LearnPlaybackState> = _learnState.asStateFlow()
 
+    private val _tracePracticeState = MutableStateFlow(TracePracticeUiState())
+    val tracePracticeState: StateFlow<TracePracticeUiState> = _tracePracticeState.asStateFlow()
+
     private val _drawState = MutableStateFlow(DrawUiState())
     val drawState: StateFlow<DrawUiState> = _drawState.asStateFlow()
 
@@ -348,6 +379,9 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _showPdfSheet = MutableStateFlow(false)
     val showPdfSheet: StateFlow<Boolean> = _showPdfSheet.asStateFlow()
+
+    private val _showVideoSheet = MutableStateFlow(false)
+    val showVideoSheet: StateFlow<Boolean> = _showVideoSheet.asStateFlow()
 
     private val _showPaletteSheet = MutableStateFlow(false)
     val showPaletteSheet: StateFlow<Boolean> = _showPaletteSheet.asStateFlow()
@@ -474,11 +508,19 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
         hapticClick()
         viewModelScope.launch(Dispatchers.Default) {
             val geom = PrastaramEngine.analyzeGeometry(entry.design)
+            val resolvedTracePath = if (
+                entry.sourceType == ExploreUploadSource.DRAW_STUDIO &&
+                traceFramePath == entry.localImagePath
+            ) {
+                null
+            } else {
+                traceFramePath ?: entry.localImagePath
+            }
             withContext(Dispatchers.Main) {
                 applyActiveDesignResettingStage(entry.design, precomputedGeometry = geom)
                 _drawState.update {
                     it.copy(
-                        traceReferenceImagePath = traceFramePath ?: entry.localImagePath
+                        traceReferenceImagePath = resolvedTracePath
                     )
                 }
                 _currentTab.value = AppDestination.DRAW
@@ -512,7 +554,11 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
             emitMessage("Enable 3D & AR features in Settings first")
             return
         }
-        val imagePath = framePathOverride ?: entry.localImagePath
+        val imagePath = when {
+            framePathOverride != null -> framePathOverride
+            entry.sourceType == ExploreUploadSource.DRAW_STUDIO -> null
+            else -> entry.localImagePath
+        }
         val resolvedMode = viewModeOverride ?: entry.area3dViewMode
         val use3dSlab = resolvedMode == Gadapa3dViewMode.SLAB_3D
         val resolvedGeometry = geometryTypeOverride ?: entry.area3dGeometryType
@@ -882,7 +928,8 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
                 panX = 0f,
                 panY = 0f,
                 boxCenterX = centerX,
-                boxCenterY = centerY
+                boxCenterY = centerY,
+                highlightedDotLineKey = null
             )
         }
     }
@@ -1394,9 +1441,147 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setShowShareSheet(show: Boolean) { _showShareSheet.value = show }
     fun setShowPdfSheet(show: Boolean) { _showPdfSheet.value = show }
+    fun setShowVideoSheet(show: Boolean) { _showVideoSheet.value = show }
     fun setShowPaletteSheet(show: Boolean) { _showPaletteSheet.value = show }
     fun setShowSplatterSheet(show: Boolean) { _showSplatterSheet.value = show }
     fun setShowLookAndFeelSheet(show: Boolean) { _showLookAndFeelSheet.value = show }
+
+    // --- Interactive Guided Trace Practice ---
+
+    fun setTracePracticeEnabled(enabled: Boolean) {
+        if (enabled) {
+            _learnState.update { it.copy(isPlaying = false) }
+            val segments = TracePracticeEngine.buildSegments(_geometry.value)
+            if (segments.isEmpty()) {
+                emitMessage("Add a Kolam pattern first to start Trace Practice")
+                return
+            }
+            _tracePracticeState.value = TracePracticeUiState(
+                enabled = true,
+                segments = segments,
+                currentSegmentIndex = 0,
+                userTrail = emptyList(),
+                liveCoverage = 0f,
+                liveAccuracyPercent = 100,
+                isCurrentlyOnPath = true,
+                completedScores = emptyList(),
+                isCompleted = false,
+                overallScorePercent = 0,
+                masteryTier = TraceMasteryTier.GREAT,
+                hintPulseToken = 1
+            )
+            hapticClick()
+        } else {
+            _tracePracticeState.update { it.copy(enabled = false, userTrail = emptyList()) }
+        }
+    }
+
+    fun restartTracePractice() {
+        setTracePracticeEnabled(true)
+    }
+
+    fun appendTracePracticePoint(worldX: Float, worldY: Float) {
+        val state = _tracePracticeState.value
+        if (!state.enabled || state.isCompleted) return
+        val segment = state.segments.getOrNull(state.currentSegmentIndex) ?: return
+
+        val last = state.userTrail.lastOrNull()
+        if (last != null && kotlin.math.hypot(worldX - last.x, worldY - last.y) < 0.045f) return
+
+        val nextTrail = if (state.userTrail.size >= 420) {
+            state.userTrail.drop(1) + GridPoint(worldX, worldY)
+        } else {
+            state.userTrail + GridPoint(worldX, worldY)
+        }
+
+        val eval = TracePracticeEngine.evaluateUserTrace(segment, nextTrail)
+        if (eval.isSegmentCompleted) {
+            completeCurrentTraceSegment(eval.accuracyPercent)
+        } else {
+            _tracePracticeState.update {
+                it.copy(
+                    userTrail = nextTrail,
+                    liveCoverage = eval.coverageFraction,
+                    liveAccuracyPercent = eval.accuracyPercent,
+                    isCurrentlyOnPath = eval.isOnPath
+                )
+            }
+        }
+    }
+
+    fun finishTracePracticeStroke() {
+        val state = _tracePracticeState.value
+        if (!state.enabled || state.isCompleted) return
+        val segment = state.segments.getOrNull(state.currentSegmentIndex) ?: return
+        if (state.userTrail.size < 4) {
+            _tracePracticeState.update {
+                it.copy(userTrail = emptyList(), liveCoverage = 0f, isCurrentlyOnPath = true)
+            }
+            return
+        }
+        val eval = TracePracticeEngine.evaluateUserTrace(segment, state.userTrail)
+        if (eval.isSegmentCompleted || eval.coverageFraction >= 0.72f) {
+            completeCurrentTraceSegment(eval.accuracyPercent)
+        }
+    }
+
+    fun resetCurrentTraceStep() {
+        val state = _tracePracticeState.value
+        if (!state.enabled) return
+        hapticClick()
+        _tracePracticeState.update {
+            it.copy(
+                userTrail = emptyList(),
+                liveCoverage = 0f,
+                liveAccuracyPercent = 100,
+                isCurrentlyOnPath = true
+            )
+        }
+    }
+
+    fun skipCurrentTraceStep() {
+        val state = _tracePracticeState.value
+        if (!state.enabled || state.isCompleted) return
+        val scoreForSkip = if (state.userTrail.size >= 4) state.liveAccuracyPercent else 75
+        completeCurrentTraceSegment(scoreForSkip)
+    }
+
+    fun triggerTraceHintPulse() {
+        _tracePracticeState.update { it.copy(hintPulseToken = it.hintPulseToken + 1) }
+        hapticClick()
+    }
+
+    private fun completeCurrentTraceSegment(segmentAccuracy: Int) {
+        val state = _tracePracticeState.value
+        val updatedScores = state.completedScores + segmentAccuracy.coerceIn(20, 100)
+        val nextIndex = state.currentSegmentIndex + 1
+        val finishedAll = nextIndex >= state.segments.size
+        val avg = if (updatedScores.isNotEmpty()) {
+            updatedScores.average().roundToInt().coerceIn(0, 100)
+        } else {
+            100
+        }
+        val tier = TracePracticeEngine.masteryTierFor(avg)
+        if (finishedAll) {
+            KolamHaptics.sikkuComplete(null, getApplication(), settings.value.hapticFeedbackEnabled)
+            emitMessage("Trace Complete · $avg% (${tier.label})")
+        } else {
+            KolamHaptics.dotConnect(null, getApplication(), settings.value.hapticFeedbackEnabled)
+        }
+        _tracePracticeState.update {
+            it.copy(
+                currentSegmentIndex = if (finishedAll) state.segments.size else nextIndex,
+                userTrail = emptyList(),
+                liveCoverage = if (finishedAll) 1f else 0f,
+                liveAccuracyPercent = avg,
+                isCurrentlyOnPath = true,
+                completedScores = updatedScores,
+                isCompleted = finishedAll,
+                overallScorePercent = avg,
+                masteryTier = tier
+            )
+        }
+    }
     fun openImportDialog(initialText: String = "") { _importDialogInput.value = initialText }
     fun closeImportDialog() { _importDialogInput.value = null }
 
@@ -1487,29 +1672,56 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
         triggerViewModelHaptic: Boolean = false
     ): GateToggleFeedback {
         val geom = _geometry.value
-        val validSet = geom.gateSites.map { it.coord }.toHashSet()
+        val siteByCoord = geom.gateSites.associateBy { it.coord }
+        val validSet = siteByCoord.keys
         if (gateCoord !in validSet) {
             return GateToggleFeedback.NONE
         }
 
         val draw = _drawState.value
-        val targets = if (draw.mirrorEnabled) {
+        val rawTargets = if (draw.mirrorEnabled) {
             PrastaramEngine.getSymmetricPartnerCoords(gateCoord, validSet, draw.axisMode)
         } else {
             listOf(gateCoord)
         }
 
         val currentGates = _activeDesign.value.openGates
-        val currentOpen = currentGates[gateCoord] ?: true
+        val currentOpen = PrastaramEngine.isGateOpen(gateCoord, currentGates)
         val targetState = forceState ?: !currentOpen
 
+        // When opening staggered gates under symmetry, drop any symmetric partner that conflicts
+        // with an earlier target (prioritizing the exact gate the user touched).
+        val targets = if (targetState) {
+            val accepted = ArrayList<GateCoord>(rawTargets.size)
+            val blocked = HashSet<GateCoord>()
+            for (t in rawTargets) {
+                if (t in blocked) continue
+                accepted.add(t)
+                val site = siteByCoord[t]
+                if (site != null && site.isStaggered) {
+                    blocked.addAll(PrastaramEngine.conflictingStaggeredGates(site, geom.gateSites))
+                }
+            }
+            accepted
+        } else {
+            rawTargets
+        }
+
         // Avoid redundant undo steps during drag
-        if (targets.all { (currentGates[it] ?: true) == targetState }) {
+        if (targets.all { PrastaramEngine.isGateOpen(it, currentGates) == targetState }) {
             return GateToggleFeedback.NONE
         }
 
         val updated = currentGates.toMutableMap()
         for (t in targets) {
+            if (targetState) {
+                val site = siteByCoord[t]
+                if (site != null && site.isStaggered) {
+                    for (conflict in PrastaramEngine.conflictingStaggeredGates(site, geom.gateSites)) {
+                        updated[conflict] = false
+                    }
+                }
+            }
             updated[t] = targetState
         }
 
@@ -1748,7 +1960,7 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
     fun applyAllOpenPureWeave() {
         hapticClick()
         val sites = _geometry.value.gateSites
-        val allOpen = sites.associate { it.coord to true }
+        val allOpen = sites.associate { it.coord to it.coord.defaultOpen }
         commitDesign(_activeDesign.value.copy(openGates = allOpen), recordUndo = true)
         val s = settings.value
         if (s.inkSplatterEffects) {
@@ -2033,6 +2245,52 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
             _activeDesign.update { savedEntity ?: toSave.copy(id = newId) }
             cloudSync.onLocalDesignUpserted(newId)
             emitMessage("Saved \"$cleanName\"")
+        }
+    }
+
+    fun saveActiveDesignToExplore(
+        name: String,
+        category: ExploreCategory = ExploreCategory.KOLAM,
+        onFinished: (Boolean) -> Unit = {}
+    ) {
+        saveDesignToExplore(
+            design = _activeDesign.value,
+            title = name,
+            category = category,
+            onFinished = onFinished
+        )
+    }
+
+    fun saveDesignToExplore(
+        design: KolamDesign,
+        title: String = design.name,
+        category: ExploreCategory = ExploreCategory.KOLAM,
+        onFinished: (Boolean) -> Unit = {}
+    ) {
+        val cleanTitle = title.trim().ifBlank { design.name }.ifBlank { "My Kolam" }
+        hapticDoubleClick()
+        viewModelScope.launch {
+            val currentSettings = settings.value
+            val result = withContext(Dispatchers.IO) {
+                ExploreUploadStore.saveKolamDesignToExplore(
+                    context = getApplication(),
+                    design = design,
+                    title = cleanTitle,
+                    category = category,
+                    settings = currentSettings
+                )
+            }
+            result.onSuccess { added ->
+                val nextUploads = listOf(added) + _uploadedExploreEntries.value.filterNot { it.id == added.id }
+                _uploadedExploreEntries.value = nextUploads
+                _exploreEntries.value = nextUploads
+                cloudSync.onLocalBackupDataChanged()
+                emitMessage("Saved \"${added.title}\" to Explore (${added.category.label})")
+                onFinished(true)
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Failed to save design to Explore")
+                onFinished(false)
+            }
         }
     }
 
@@ -2762,6 +3020,55 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleBoxPlayQuick() {
         setBoxPlayEnabled(!settings.value.boxPlayEnabled)
+    }
+
+    fun cycleLearnDotCountMode() {
+        hapticTick()
+        _learnState.update { cur ->
+            val next = when (cur.dotCountMode) {
+                LearnDotCountMode.OFF -> LearnDotCountMode.ROWS
+                LearnDotCountMode.ROWS -> LearnDotCountMode.COLUMNS
+                LearnDotCountMode.COLUMNS -> LearnDotCountMode.BOTH
+                LearnDotCountMode.BOTH -> LearnDotCountMode.OFF
+            }
+            val keepHighlight = when (next) {
+                LearnDotCountMode.OFF -> null
+                LearnDotCountMode.ROWS -> if (cur.highlightedDotAxisIsRow) cur.highlightedDotLineKey else null
+                LearnDotCountMode.COLUMNS -> if (!cur.highlightedDotAxisIsRow) cur.highlightedDotLineKey else null
+                LearnDotCountMode.BOTH -> cur.highlightedDotLineKey
+            }
+            cur.copy(
+                dotCountMode = next,
+                highlightedDotLineKey = keepHighlight
+            )
+        }
+    }
+
+    fun setLearnDotCountMode(mode: LearnDotCountMode) {
+        hapticTick()
+        _learnState.update { cur ->
+            val keepHighlight = when (mode) {
+                LearnDotCountMode.OFF -> null
+                LearnDotCountMode.ROWS -> if (cur.highlightedDotAxisIsRow) cur.highlightedDotLineKey else null
+                LearnDotCountMode.COLUMNS -> if (!cur.highlightedDotAxisIsRow) cur.highlightedDotLineKey else null
+                LearnDotCountMode.BOTH -> cur.highlightedDotLineKey
+            }
+            cur.copy(
+                dotCountMode = mode,
+                highlightedDotLineKey = keepHighlight
+            )
+        }
+    }
+
+    fun toggleHighlightedDotLine(isRow: Boolean, lineKey: Int) {
+        hapticTick()
+        _learnState.update { cur ->
+            val isSame = cur.highlightedDotAxisIsRow == isRow && cur.highlightedDotLineKey == lineKey
+            cur.copy(
+                highlightedDotAxisIsRow = isRow,
+                highlightedDotLineKey = if (isSame) null else lineKey
+            )
+        }
     }
 
     fun centerBoxOnDesign() {

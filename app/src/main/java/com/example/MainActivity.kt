@@ -108,6 +108,7 @@ import com.example.ui.sheets.PdfExportSheet
 import com.example.ui.sheets.SettingsSheet
 import com.example.ui.sheets.ShareExportSheet
 import com.example.ui.sheets.SplatterDesignerSheet
+import com.example.ui.sheets.VideoExportSheet
 import com.example.ui.theme.KolamStudioTheme
 import com.example.ui.theme.M3Motion
 import com.example.ui.theme.OrionPolygonBadge
@@ -181,6 +182,7 @@ fun KolamStudioApp(viewModel: KolamViewModel) {
     val showSettingsSheet by viewModel.showSettingsSheet.collectAsStateWithLifecycle()
     val showShareSheet by viewModel.showShareSheet.collectAsStateWithLifecycle()
     val showPdfSheet by viewModel.showPdfSheet.collectAsStateWithLifecycle()
+    val showVideoSheet by viewModel.showVideoSheet.collectAsStateWithLifecycle()
     val showPaletteSheet by viewModel.showPaletteSheet.collectAsStateWithLifecycle()
     val showSplatterSheet by viewModel.showSplatterSheet.collectAsStateWithLifecycle()
     val showLookAndFeelSheet by viewModel.showLookAndFeelSheet.collectAsStateWithLifecycle()
@@ -194,7 +196,7 @@ fun KolamStudioApp(viewModel: KolamViewModel) {
     val learnFocusHidden = (currentTab == AppDestination.LEARN && learnState.hideUi && !homeExploreSelected) ||
         (currentTab == AppDestination.AR && arState.hideUi)
     val anyModalOpen = showDotsSheet || showSettingsSheet || showShareSheet ||
-        showPdfSheet || showPaletteSheet || showSplatterSheet ||
+        showPdfSheet || showVideoSheet || showPaletteSheet || showSplatterSheet ||
         showLookAndFeelSheet || importDialogInput != null
 
     BackHandler(
@@ -418,6 +420,12 @@ fun KolamStudioApp(viewModel: KolamViewModel) {
         PdfExportSheet(
             viewModel = viewModel,
             onDismiss = { viewModel.setShowPdfSheet(false) }
+        )
+    }
+    if (showVideoSheet) {
+        VideoExportSheet(
+            viewModel = viewModel,
+            onDismiss = { viewModel.setShowVideoSheet(false) }
         )
     }
     if (showPaletteSheet) {

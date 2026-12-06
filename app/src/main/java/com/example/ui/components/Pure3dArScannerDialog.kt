@@ -41,13 +41,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.CameraAlt
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.ViewInAr
@@ -69,7 +63,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,13 +70,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -96,11 +86,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.example.engine.Pure3dIsolationMode
 import com.example.engine.Pure3dMeshEngine
 import com.example.engine.Pure3dReconstructionResult
 import com.example.engine.Pure3dScanAccumulator
-import com.example.engine.Pure3dScanPointCapture
 import com.example.ui.theme.m3SpringPress
 import com.google.ar.core.ArCoreApk
 import com.google.ar.core.Config
@@ -118,16 +106,8 @@ import java.nio.FloatBuffer
 import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
-
-private val SCAN_POINT_LABELS = listOf("A", "B", "C", "D", "E", "F", "G", "H")
-private val SCAN_POINT_ANGLE_HINTS = listOf(
-    "Front", "Right", "Back", "Left", "Front-Right", "Back-Right", "Back-Left", "Front-Left"
-)
 
 /**
  * Full-screen live ARCore 3D Camera Scanner.
@@ -165,24 +145,8 @@ fun Pure3dArScannerDialog(
     var capturedPoints by remember { mutableIntStateOf(0) }
     var focusNorm by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    val capturedKeyframes = remember { mutableStateListOf<Pure3dScanPointCapture>() }
-    var isCapturingPoint by remember { mutableStateOf(false) }
 
     val accumulator = remember { Pure3dScanAccumulator() }
-
-    fun clearCapturedKeyframes() {
-        val snapshot = capturedKeyframes.toList()
-        capturedKeyframes.clear()
-        snapshot.forEach { cap ->
-            if (!cap.bitmap.isRecycled) cap.bitmap.recycle()
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            clearCapturedKeyframes()
-        }
-    }
 
     val permLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -317,24 +281,12 @@ fun Pure3dArScannerDialog(
                 arCoreUnavailable = true
             }
 
-            val latestOnAutoKeyframe by rememberUpdatedState { capture: Pure3dScanPointCapture ->
-                if (capturedKeyframes.size < SCAN_POINT_LABELS.size && !isReconstructing) {
-                    val labeled = capture.copy(label = SCAN_POINT_LABELS[capturedKeyframes.size])
-                    capturedKeyframes.add(labeled)
-                } else {
-                    if (!capture.bitmap.isRecycled) capture.bitmap.recycle()
-                }
-            }
-
             val scannerRenderer = remember(context, accumulator) {
                 Pure3dArScanGlRenderer(
                     context = context,
                     accumulator = accumulator,
                     onStatusUpdate = { depthOk, tracked, frames, pts, cov ->
                         latestOnStatus(depthOk, tracked, frames, pts, cov)
-                    },
-                    onAutoKeyframeCaptured = { capture ->
-                        latestOnAutoKeyframe(capture)
                     },
                     onSessionError = { latestOnError() }
                 )
@@ -382,54 +334,17 @@ fun Pure3dArScannerDialog(
                 }
             }
 
-            fun captureManualPoint() {
-                if (isCapturingPoint || isReconstructing) return
-                if (capturedKeyframes.size >= SCAN_POINT_LABELS.size) {
-                    errorMessage = "Maximum ${SCAN_POINT_LABELS.size} points captured. Tap Build 3D Model."
-                    return
-                }
-                isCapturingPoint = true
-                errorMessage = null
-                val nextLabel = SCAN_POINT_LABELS[capturedKeyframes.size]
-                scannerRenderer.requestPointCapture(nextLabel) { captured ->
-                    isCapturingPoint = false
-                    if (captured != null) {
-                        capturedKeyframes.add(captured)
-                    } else {
-                        errorMessage = "Could not capture Point $nextLabel. Hold steady and retry."
-                    }
-                }
-            }
-
             fun finishAndBuild3dModel() {
                 if (isReconstructing) return
                 isScanning = false
                 isReconstructing = true
                 errorMessage = null
 
-                val existingPoints = capturedKeyframes.toList()
-                if (existingPoints.isNotEmpty()) {
-                    scope.launch {
-                        val result = withContext(Dispatchers.Default) {
-                            Pure3dMeshEngine.reconstructFromMultiPointScan(
-                                captures = existingPoints,
-                                focusX = focusNorm.x,
-                                focusY = focusNorm.y,
-                                isolationMode = Pure3dIsolationMode.FLOATING_OBJECT
-                            )
-                        }
-                        clearCapturedKeyframes()
-                        isReconstructing = false
-                        onScanReconstructed(result)
-                    }
-                    return
-                }
-
-                scannerRenderer.requestPointCapture("A") { singleCapture ->
-                    if (singleCapture == null) {
+                scannerRenderer.requestCleanFrameCapture { cleanBitmap ->
+                    if (cleanBitmap == null) {
                         isReconstructing = false
                         errorMessage = "Could not capture clean camera frame. Try again."
-                        return@requestPointCapture
+                        return@requestCleanFrameCapture
                     }
                     scope.launch {
                         val result = withContext(Dispatchers.Default) {
@@ -438,16 +353,16 @@ fun Pure3dArScannerDialog(
                                 focusY = focusNorm.y
                             )
                             Pure3dMeshEngine.reconstructFromBitmap(
-                                sourceBitmap = singleCapture.bitmap,
-                                depthGrid = singleCapture.depthGrid ?: depthBuild?.first,
-                                depthCols = if (singleCapture.depthCols > 0) singleCapture.depthCols else accumulator.gridCols,
-                                depthRows = if (singleCapture.depthRows > 0) singleCapture.depthRows else accumulator.gridRows,
-                                usedHardwareDepth = singleCapture.usedHardwareDepth || depthBuild?.second == true,
+                                sourceBitmap = cleanBitmap,
+                                depthGrid = depthBuild?.first,
+                                depthCols = accumulator.gridCols,
+                                depthRows = accumulator.gridRows,
+                                usedHardwareDepth = depthBuild?.second == true,
                                 focusX = focusNorm.x,
                                 focusY = focusNorm.y
                             )
                         }
-                        if (!singleCapture.bitmap.isRecycled) singleCapture.bitmap.recycle()
+                        if (!cleanBitmap.isRecycled) cleanBitmap.recycle()
                         isReconstructing = false
                         onScanReconstructed(result)
                     }
@@ -566,91 +481,15 @@ fun Pure3dArScannerDialog(
                             .navigationBarsPadding()
                             .padding(horizontal = 16.dp, vertical = 14.dp)
                     ) {
-                        val nextPointLabel = SCAN_POINT_LABELS.getOrElse(capturedKeyframes.size) { "Max" }
-                        val nextAngleHint = SCAN_POINT_ANGLE_HINTS.getOrElse(capturedKeyframes.size) { "Angle" }
                         Text(
-                            text = when {
-                                capturedKeyframes.isNotEmpty() -> {
-                                    val rangeLabel = if (capturedKeyframes.size == 1) {
-                                        "Point ${capturedKeyframes.first().label}"
-                                    } else {
-                                        "Points ${capturedKeyframes.first().label}–${capturedKeyframes.last().label}"
-                                    }
-                                    "$rangeLabel captured (${capturedKeyframes.size}) · Rotate object/walk to $nextAngleHint ($nextPointLabel) or Build 3D"
-                                }
-                                isScanning -> "Walk steadily around your centered object to capture Front, Right, Back & Left"
-                                else -> "Keep object centered · Tap Point A (Front), B (Right), C (Back), D (Left) for 360° 3D"
+                            text = if (isScanning) {
+                                "Slowly sweep around your subject, then tap Build 3D Model."
+                            } else {
+                                "Tap the subject to set focus, then start a smooth 3D depth scan."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant
                         )
-
-                        // Captured multi-point thumbnail strip (A, B, C, D...)
-                        if (capturedKeyframes.isNotEmpty()) {
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("pure_3d_captured_points_strip")
-                            ) {
-                                itemsIndexed(
-                                    items = capturedKeyframes,
-                                    key = { idx, item -> "${item.label}_$idx" }
-                                ) { idx, cap ->
-                                    val thumbImg = remember(cap.bitmap) {
-                                        if (!cap.bitmap.isRecycled) cap.bitmap.asImageBitmap() else null
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(width = 56.dp, height = 56.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(scheme.surfaceContainerHigh)
-                                            .clickable {
-                                                // Tap a captured chip to remove if user wants to retake
-                                                if (!isReconstructing && idx in capturedKeyframes.indices) {
-                                                    val removed = capturedKeyframes.removeAt(idx)
-                                                    if (!removed.bitmap.isRecycled) removed.bitmap.recycle()
-                                                    // Relabel remaining points cleanly A, B, C...
-                                                    for (i in capturedKeyframes.indices) {
-                                                        capturedKeyframes[i] = capturedKeyframes[i].copy(label = SCAN_POINT_LABELS[i])
-                                                    }
-                                                }
-                                            }
-                                            .testTag("pure_3d_point_chip_${cap.label}")
-                                    ) {
-                                        if (thumbImg != null) {
-                                            Image(
-                                                bitmap = thumbImg,
-                                                contentDescription = "Captured scan Point ${cap.label}",
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
-                                        Surface(
-                                            color = scheme.primary.copy(alpha = 0.92f),
-                                            shape = RoundedCornerShape(bottomEnd = 10.dp),
-                                            modifier = Modifier.align(Alignment.TopStart)
-                                        ) {
-                                            Text(
-                                                text = cap.label,
-                                                style = MaterialTheme.typography.labelSmallEmphasized,
-                                                color = scheme.onPrimary,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                        Icon(
-                                            imageVector = Icons.Rounded.CheckCircle,
-                                            contentDescription = null,
-                                            tint = Color(0xFF34D399),
-                                            modifier = Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .padding(3.dp)
-                                                .size(14.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
 
                         AnimatedVisibility(
                             visible = isScanning,
@@ -658,18 +497,15 @@ fun Pure3dArScannerDialog(
                             exit = fadeOut(animationSpec = motionScheme.fastEffectsSpec())
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                val combinedProgress = maxOf(
-                                    scanCoverage,
-                                    (capturedKeyframes.size / 4f).coerceIn(0f, 1f)
-                                ).coerceIn(0.08f, 1f)
+                                val progress = scanCoverage.coerceIn(0.08f, 1f)
                                 LinearWavyProgressIndicator(
-                                    progress = { combinedProgress },
+                                    progress = { progress },
                                     color = scheme.primary,
                                     trackColor = scheme.surfaceContainerHighest,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Text(
-                                    text = "Multi-Point Coverage: ${(combinedProgress * 100f).roundToInt()}% · ${capturedKeyframes.size} viewpoints",
+                                    text = "Depth Coverage: ${(progress * 100f).roundToInt()}%",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = scheme.primary
                                 )
@@ -685,32 +521,13 @@ fun Pure3dArScannerDialog(
                         }
 
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            if (!isScanning && capturedKeyframes.isEmpty()) {
-                                OutlinedButton(
-                                    onClick = { captureManualPoint() },
-                                    enabled = !isReconstructing && !isCapturingPoint,
-                                    shapes = ButtonDefaults.shapes(),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 52.dp)
-                                        .testTag("pure_3d_capture_point_btn")
-                                ) {
-                                    Icon(Icons.Rounded.AddAPhoto, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = "Point A",
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
-
+                            if (!isScanning) {
                                 FilledTonalButton(
                                     onClick = {
                                         accumulator.reset()
-                                        clearCapturedKeyframes()
-                                        scannerRenderer.resetMultiPointTracking()
                                         errorMessage = null
                                         isScanning = true
                                     },
@@ -721,7 +538,7 @@ fun Pure3dArScannerDialog(
                                         contentColor = scheme.onPrimary
                                     ),
                                     modifier = Modifier
-                                        .weight(1.35f)
+                                        .fillMaxWidth()
                                         .heightIn(min = 52.dp)
                                         .m3SpringPress()
                                         .testTag("pure_3d_start_scan_btn")
@@ -742,8 +559,6 @@ fun Pure3dArScannerDialog(
                                     onClick = {
                                         isScanning = false
                                         accumulator.reset()
-                                        clearCapturedKeyframes()
-                                        scannerRenderer.resetMultiPointTracking()
                                     },
                                     enabled = !isReconstructing,
                                     shapes = ButtonDefaults.shapes(),
@@ -752,31 +567,6 @@ fun Pure3dArScannerDialog(
                                         .testTag("pure_3d_reset_scan_btn")
                                 ) {
                                     Text("Reset", style = MaterialTheme.typography.labelLarge)
-                                }
-
-                                if (capturedKeyframes.size < SCAN_POINT_LABELS.size) {
-                                    FilledTonalButton(
-                                        onClick = { captureManualPoint() },
-                                        enabled = !isReconstructing && !isCapturingPoint,
-                                        shapes = ButtonDefaults.shapes(),
-                                        colors = ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = scheme.secondaryContainer,
-                                            contentColor = scheme.onSecondaryContainer
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 52.dp)
-                                            .m3SpringPress()
-                                            .testTag("pure_3d_capture_point_btn")
-                                    ) {
-                                        Icon(Icons.Rounded.AddAPhoto, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = "Point $nextPointLabel",
-                                            style = MaterialTheme.typography.labelLargeEmphasized,
-                                            maxLines = 1
-                                        )
-                                    }
                                 }
 
                                 FilledTonalButton(
@@ -788,7 +578,7 @@ fun Pure3dArScannerDialog(
                                         contentColor = scheme.onPrimary
                                     ),
                                     modifier = Modifier
-                                        .weight(1.15f)
+                                        .weight(1f)
                                         .heightIn(min = 52.dp)
                                         .m3SpringPress()
                                         .testTag("pure_3d_build_model_btn")
@@ -798,15 +588,10 @@ fun Pure3dArScannerDialog(
                                         contentDescription = "Build Pure 3D Model",
                                         modifier = Modifier.size(18.dp)
                                     )
-                                    Spacer(Modifier.width(6.dp))
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = if (capturedKeyframes.size >= 2) {
-                                            "Build (${capturedKeyframes.size})"
-                                        } else {
-                                            "Build 3D"
-                                        },
-                                        style = MaterialTheme.typography.labelLargeEmphasized,
-                                        maxLines = 1
+                                        text = "Build 3D Model",
+                                        style = MaterialTheme.typography.labelLargeEmphasized
                                     )
                                 }
                             }
@@ -859,7 +644,6 @@ private class Pure3dArScanGlRenderer(
         points: Int,
         coverage: Float
     ) -> Unit,
-    private val onAutoKeyframeCaptured: (Pure3dScanPointCapture) -> Unit,
     private val onSessionError: () -> Unit
 ) : GLSurfaceView.Renderer {
 
@@ -878,16 +662,9 @@ private class Pure3dArScanGlRenderer(
     private var lastDisplayRotation = -1
 
     @Volatile private var scanningActive = false
-    private val pendingPointCapture = AtomicReference<Pair<String, (Pure3dScanPointCapture?) -> Unit>?>(null)
+    private val pendingCleanCapture = AtomicReference<((Bitmap?) -> Unit)?>(null)
     private var lastDepthSampleMs = 0L
     private var lastStatusEmitMs = 0L
-    private var lastAutoKeyframeMs = 0L
-    private var hasLastKeyframePose = false
-    private var lastKeyTx = 0f
-    private var lastKeyTy = 0f
-    private var lastKeyTz = 0f
-    private var lastKeyYawDeg = 0f
-    private var autoKeyframesCount = 0
 
     private var cameraTextureId = -1
     private var bgProgram = 0
@@ -934,14 +711,8 @@ private class Pure3dArScanGlRenderer(
         scanningActive = active
     }
 
-    fun resetMultiPointTracking() {
-        hasLastKeyframePose = false
-        autoKeyframesCount = 0
-        lastAutoKeyframeMs = 0L
-    }
-
-    fun requestPointCapture(label: String, callback: (Pure3dScanPointCapture?) -> Unit) {
-        pendingPointCapture.set(label to callback)
+    fun requestCleanFrameCapture(callback: (Bitmap?) -> Unit) {
+        pendingCleanCapture.set(callback)
     }
 
     fun resumeSession(activity: Activity?): Boolean {
@@ -1073,18 +844,14 @@ private class Pure3dArScanGlRenderer(
                 Matrix.multiplyMM(viewProjMatrix, 0, projMatrix, 0, viewMatrix, 0)
             }
 
-            // 2. If user tapped Capture Point (A, B, C, D) or Quick Build, grab clean pixels + pose + depth
-            val pointRequest = pendingPointCapture.getAndSet(null)
-            if (pointRequest != null) {
-                val (label, callback) = pointRequest
+            // 2. If user tapped Build 3D Model, grab clean unmarked camera frame immediately
+            val captureCb = pendingCleanCapture.getAndSet(null)
+            if (captureCb != null) {
                 if (isTracking) {
                     sampleDepthAndPointsForFrame(frame)
                 }
-                val capture = buildPointCapture(frame, label, isTracking)
-                if (capture != null && isTracking) {
-                    recordKeyframePose(capture.tx, capture.ty, capture.tz, capture.yawDeg)
-                }
-                mainHandler.post { callback(capture) }
+                val cleanBmp = readViewportPixelsCleanBitmap(viewportWidth, viewportHeight)
+                mainHandler.post { captureCb(cleanBmp) }
                 return
             }
 
@@ -1099,32 +866,6 @@ private class Pure3dArScanGlRenderer(
                 sampleDepthAndPointsForFrame(frame)
             }
 
-            // Auto-capture clean multi-point keyframes (A, B, C, D...) only after meaningful orbit around the object
-            if (scanningActive && autoKeyframesCount < SCAN_POINT_LABELS.size && now - lastAutoKeyframeMs >= 1400L) {
-                val pose = camera.pose
-                val yawDeg = computeYawDegrees(pose.zAxis)
-                val movedEnough = if (!hasLastKeyframePose) {
-                    true
-                } else {
-                    val dx = pose.tx() - lastKeyTx
-                    val dy = pose.ty() - lastKeyTy
-                    val dz = pose.tz() - lastKeyTz
-                    val distM = sqrt(dx * dx + dy * dy + dz * dz)
-                    val yawDelta = abs(angleDeltaDeg(yawDeg, lastKeyYawDeg))
-                    distM >= 0.24f || yawDelta >= 38f
-                }
-                if (movedEnough) {
-                    lastAutoKeyframeMs = now
-                    val autoLabel = SCAN_POINT_LABELS.getOrElse(autoKeyframesCount) { "P" }
-                    val autoCapture = buildPointCapture(frame, autoLabel, isTracking = true)
-                    if (autoCapture != null) {
-                        recordKeyframePose(autoCapture.tx, autoCapture.ty, autoCapture.tz, autoCapture.yawDeg)
-                        autoKeyframesCount++
-                        mainHandler.post { onAutoKeyframeCaptured(autoCapture) }
-                    }
-                }
-            }
-
             // Draw live non-baked 3D feature dots ONLY on screen during active scanning
             if (scanningActive) {
                 drawLivePointCloudFeedback(frame)
@@ -1132,56 +873,6 @@ private class Pure3dArScanGlRenderer(
 
             emitStatusThrottled(true)
         }
-    }
-
-    private fun recordKeyframePose(tx: Float, ty: Float, tz: Float, yawDeg: Float) {
-        lastKeyTx = tx
-        lastKeyTy = ty
-        lastKeyTz = tz
-        lastKeyYawDeg = yawDeg
-        hasLastKeyframePose = true
-    }
-
-    private fun computeYawDegrees(zAxis: FloatArray): Float {
-        return (atan2(zAxis[0].toDouble(), zAxis[2].toDouble()) * (180.0 / PI)).toFloat()
-    }
-
-    private fun computePitchDegrees(zAxis: FloatArray): Float {
-        val horiz = sqrt((zAxis[0] * zAxis[0] + zAxis[2] * zAxis[2]).toDouble()).coerceAtLeast(1e-5)
-        return (atan2(zAxis[1].toDouble(), horiz) * (180.0 / PI)).toFloat()
-    }
-
-    private fun angleDeltaDeg(a: Float, b: Float): Float {
-        var d = (a - b) % 360f
-        if (d > 180f) d -= 360f
-        if (d < -180f) d += 360f
-        return d
-    }
-
-    private fun buildPointCapture(frame: Frame, label: String, isTracking: Boolean): Pure3dScanPointCapture? {
-        val cleanBmp = readViewportPixelsCleanBitmap(viewportWidth, viewportHeight) ?: return null
-        val pose = frame.camera.pose
-        val zAxis = pose.zAxis
-        val depthPair = if (isTracking) {
-            accumulator.buildNormalizedDepthGrid(focusX = 0.5f, focusY = 0.5f)
-        } else null
-        // Reset per-angle accumulator after snapshotting so the next angle builds its own fresh depth map
-        if (depthPair != null) {
-            accumulator.reset()
-        }
-        return Pure3dScanPointCapture(
-            label = label,
-            bitmap = cleanBmp,
-            yawDeg = computeYawDegrees(zAxis),
-            pitchDeg = computePitchDegrees(zAxis),
-            tx = pose.tx(),
-            ty = pose.ty(),
-            tz = pose.tz(),
-            depthGrid = depthPair?.first?.copyOf(),
-            depthCols = if (depthPair != null) accumulator.gridCols else 0,
-            depthRows = if (depthPair != null) accumulator.gridRows else 0,
-            usedHardwareDepth = depthPair?.second == true
-        )
     }
 
     private fun sampleDepthAndPointsForFrame(frame: Frame) {

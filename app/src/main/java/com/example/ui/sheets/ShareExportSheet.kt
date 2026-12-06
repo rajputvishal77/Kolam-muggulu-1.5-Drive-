@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.BottomSheetDefaults
@@ -175,10 +176,66 @@ fun ShareExportSheet(
                         color = colorScheme.onSurface
                     )
                     Text(
-                        text = "Vector SVG, 1600px PNG & compact link",
+                        text = "Reels MP4 video, Vector SVG, PNG & link",
                         style = MaterialTheme.typography.bodySmall,
                         color = colorScheme.onSurfaceVariant
                     )
+                }
+            }
+
+            // Flagship Animated Reels & WhatsApp Status MP4 Video Card
+            Card(
+                colors = CardDefaults.cardColors(containerColor = colorScheme.tertiaryContainer.copy(alpha = 0.52f)),
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.2.dp, colorScheme.tertiary.copy(alpha = 0.36f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .m3SpringPress(0.985f)
+                    .clip(RoundedCornerShape(22.dp))
+                    .clickable(enabled = !busy) {
+                        onDismiss()
+                        viewModel.setShowVideoSheet(true)
+                    }
+                    .testTag("share_open_video_studio_card")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    OrionPolygonBadge(
+                        icon = Icons.Rounded.MovieCreation,
+                        polygon = MaterialShapes.Cookie9Sided,
+                        containerColor = colorScheme.tertiary,
+                        contentColor = colorScheme.onTertiary,
+                        size = 44.dp,
+                        iconSize = 22.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Animated Video (Reels / Status)",
+                            style = MaterialTheme.typography.titleSmallEmphasized,
+                            color = colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Export 9:16 or 1:1 stroke-by-stroke MP4 for WhatsApp & Instagram",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        color = colorScheme.tertiary,
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = "Open",
+                            style = MaterialTheme.typography.labelMediumEmphasized,
+                            color = colorScheme.onTertiary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
 

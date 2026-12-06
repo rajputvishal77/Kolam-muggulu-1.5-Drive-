@@ -24,7 +24,8 @@ enum class ExploreUploadSource(val label: String) {
     PHOTO_ALBUM("Photo Album"),
     PHONE_FILE("Phone File"),
     GADAPA_3D_AREA("3D Gadapa"),
-    PURE_3D_MODEL("3D Model");
+    PURE_3D_MODEL("3D Model"),
+    DRAW_STUDIO("Draw Studio");
 
     val isPhotoSource: Boolean
         get() = this == CAMERA || this == GOOGLE_PHOTOS || this == PHOTO_ALBUM

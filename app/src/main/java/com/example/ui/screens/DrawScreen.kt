@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
@@ -91,7 +92,6 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -134,6 +134,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.ExploreUploadStore
 import com.example.engine.DrawCanvasTool
+import com.example.engine.ExploreCategory
 import com.example.engine.KolamColorMode
 import com.example.engine.MarkerTipPreset
 import com.example.engine.PrastaramEngine
@@ -1061,7 +1062,7 @@ fun DrawScreen(
                                 .padding(top = 8.dp, bottom = 2.dp)
                                 .testTag("draw_marker_panel")
                         ) {
-                            HorizontalDivider(color = borderStrokeColor, thickness = 0.8.dp)
+                            Spacer(modifier = Modifier.height(2.dp))
 
                             // Row 1: M3 Expressive SplitButtonLayout with Grouped Dropdown Menu + Marker Swatches
                             Row(
@@ -1579,7 +1580,7 @@ fun DrawScreen(
                                 )
                                 .padding(top = 8.dp, bottom = 2.dp)
                         ) {
-                            HorizontalDivider(color = borderStrokeColor, thickness = 0.8.dp)
+                            Spacer(modifier = Modifier.height(2.dp))
 
                             val dockTabs = listOf(
                                 Triple("Weave", Icons.Rounded.AutoFixHigh, "draw_tab_weave"),
@@ -2212,20 +2213,26 @@ fun DrawScreen(
 
     if (showSaveDialog) {
         var nameInput by remember(design.name) { mutableStateOf(design.name) }
+        var selectedExploreCategory by remember { mutableStateOf(ExploreCategory.KOLAM) }
+        val exploreCategories = remember {
+            listOf(ExploreCategory.KOLAM, ExploreCategory.GADAPA, ExploreCategory.RANGOLI)
+        }
         AlertDialog(
             onDismissRequest = { showSaveDialog = false },
             containerColor = colorScheme.surfaceContainerLow,
             shape = RoundedCornerShape(28.dp),
             title = { Text("Save Kolam Design", style = MaterialTheme.typography.titleLargeEmphasized, color = colorScheme.onSurface) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
                         value = nameInput,
                         onValueChange = { nameInput = it },
                         label = { Text("Design Name") },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("draw_save_name_input")
                     )
                     val markSummary = if (geometry.markerStrokeMetrics.isNotEmpty()) {
                         " · ${geometry.markerStrokeMetrics.size} Mark"
@@ -2235,6 +2242,70 @@ fun DrawScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = colorScheme.onSurfaceVariant
                     )
+
+                    // Save directly into Explore catalog with category choice
+                    Surface(
+                        color = colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(12.dp)
+                        ) {
+                            Text(
+                                text = "Also add to Explore",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colorScheme.onSurface
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                            ) {
+                                exploreCategories.forEach { cat ->
+                                    val isSelected = selectedExploreCategory == cat
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = { selectedExploreCategory = cat },
+                                        label = { Text(cat.label, style = MaterialTheme.typography.labelMedium) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = colorScheme.primaryContainer,
+                                            selectedLabelColor = colorScheme.onPrimaryContainer
+                                        ),
+                                        modifier = Modifier.testTag("draw_save_explore_cat_${cat.name.lowercase()}")
+                                    )
+                                }
+                            }
+                            FilledTonalButton(
+                                shapes = ButtonDefaults.shapes(),
+                                onClick = {
+                                    viewModel.saveActiveDesignToExplore(
+                                        name = nameInput,
+                                        category = selectedExploreCategory
+                                    )
+                                    showSaveDialog = false
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("draw_save_to_explore_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Explore,
+                                    contentDescription = "Save to Explore",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Save to Explore",
+                                    style = MaterialTheme.typography.labelLargeEmphasized
+                                )
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -2245,7 +2316,8 @@ fun DrawScreen(
                             onClick = {
                                 viewModel.saveActiveDesign(nameInput, saveAsNew = false)
                                 showSaveDialog = false
-                            }
+                            },
+                            modifier = Modifier.testTag("draw_save_update_btn")
                         ) {
                             Text("Update")
                         }
@@ -2255,7 +2327,8 @@ fun DrawScreen(
                         onClick = {
                             viewModel.saveActiveDesign(nameInput, saveAsNew = true)
                             showSaveDialog = false
-                        }
+                        },
+                        modifier = Modifier.testTag("draw_save_new_btn")
                     ) {
                         Text("Save New")
                     }
