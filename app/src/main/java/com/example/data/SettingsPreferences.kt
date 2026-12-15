@@ -75,13 +75,13 @@ data class AppSettings(
     val hapticFeedbackEnabled: Boolean = true,
     val transparentThemeEnabled: Boolean = false,
 
-    // Orion Material 3 Expressive Theme (System, Light, Dark, Dusk, OLED + Theme Platter + Custom Themes + Material You)
-    val isDarkMode: Boolean = false,
-    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    val themePalette: AppThemePalette = AppThemePalette.ORION_INDIGO,
+    // Kolam Studio Material 3 Expressive Theme (System, Light, Dark, Dusk, OLED + Theme Platter + Custom Themes + Material You)
+    val isDarkMode: Boolean = true,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val themePalette: AppThemePalette = AppThemePalette.KOLAM_STUDIO,
     val activeCustomThemeId: String? = null,
     val customThemes: List<CustomUiTheme> = emptyList(),
-    val materialYouEnabled: Boolean = true,
+    val materialYouEnabled: Boolean = false,
     val smoothMotionEnabled: Boolean = true,
     val compactModeEnabled: Boolean = false,
 
@@ -212,6 +212,7 @@ class SettingsPreferences(context: Context) {
         private const val CACHE_TRANSPARENT_THEME = "transparent_theme"
         private const val CACHE_SMOOTH_MOTION = "smooth_motion_enabled"
         private const val CACHE_ENABLE_3D = "enable_3d_features"
+        private const val CACHE_STITCH_MIGRATED_V1 = "stitch_theme_v1_migrated"
 
         /**
          * Reads a tiny synchronous snapshot of startup-visible settings so Frame 1 opens directly
@@ -219,19 +220,40 @@ class SettingsPreferences(context: Context) {
          */
         fun readStartupSnapshot(context: Context): AppSettings {
             val sp = context.applicationContext.getSharedPreferences(STARTUP_CACHE_NAME, Context.MODE_PRIVATE)
-            val themeMode = AppThemeMode.fromStorageKey(sp.getString(CACHE_THEME_MODE, null))
+            val migrated = sp.getBoolean(CACHE_STITCH_MIGRATED_V1, false)
+            val themeMode = if (migrated) {
+                AppThemeMode.fromStorageKey(sp.getString(CACHE_THEME_MODE, null))
+            } else {
+                AppThemeMode.DARK
+            }
+            val themePalette = if (migrated) {
+                AppThemePalette.fromStorageKey(sp.getString(CACHE_THEME_PALETTE, null))
+            } else {
+                AppThemePalette.KOLAM_STUDIO
+            }
+            val materialYou = if (migrated) sp.getBoolean(CACHE_MATERIAL_YOU, false) else false
+            if (!migrated) {
+                sp.edit()
+                    .putString(CACHE_THEME_MODE, themeMode.name)
+                    .putString(CACHE_THEME_PALETTE, themePalette.name)
+                    .putBoolean(CACHE_MATERIAL_YOU, false)
+                    .putBoolean(CACHE_STITCH_MIGRATED_V1, true)
+                    .apply()
+            }
             val customThemes = CustomUiThemeCodec.decodeList(sp.getString(CACHE_CUSTOM_THEMES_JSON, null))
-            val activeCustomId = sp.getString(CACHE_ACTIVE_CUSTOM_THEME_ID, null)
-                ?.takeIf { id -> id.isNotBlank() && customThemes.any { it.id == id } }
+            val activeCustomId = if (migrated) {
+                sp.getString(CACHE_ACTIVE_CUSTOM_THEME_ID, null)
+                    ?.takeIf { id -> id.isNotBlank() && customThemes.any { it.id == id } }
+            } else null
             return AppSettings(
                 homeQuickToggleEnabled = sp.getBoolean(CACHE_HOME_QUICK_TOGGLE, true),
                 homeStartTab = HomeStartTab.fromStorageKey(sp.getString(CACHE_HOME_START_TAB, null)),
                 isDarkMode = themeMode.isDarkFamily,
                 themeMode = themeMode,
-                themePalette = AppThemePalette.fromStorageKey(sp.getString(CACHE_THEME_PALETTE, null)),
+                themePalette = themePalette,
                 activeCustomThemeId = activeCustomId,
                 customThemes = customThemes,
-                materialYouEnabled = sp.getBoolean(CACHE_MATERIAL_YOU, true),
+                materialYouEnabled = materialYou,
                 transparentThemeEnabled = sp.getBoolean(CACHE_TRANSPARENT_THEME, false),
                 smoothMotionEnabled = sp.getBoolean(CACHE_SMOOTH_MOTION, true),
                 enable3dFeatures = sp.getBoolean(CACHE_ENABLE_3D, true)
@@ -251,6 +273,7 @@ class SettingsPreferences(context: Context) {
                 .putBoolean(CACHE_TRANSPARENT_THEME, settings.transparentThemeEnabled)
                 .putBoolean(CACHE_SMOOTH_MOTION, settings.smoothMotionEnabled)
                 .putBoolean(CACHE_ENABLE_3D, settings.enable3dFeatures)
+                .putBoolean(CACHE_STITCH_MIGRATED_V1, true)
                 .apply()
         }
     }
@@ -283,6 +306,7 @@ class SettingsPreferences(context: Context) {
         val ACTIVE_CUSTOM_THEME_ID = stringPreferencesKey("active_custom_theme_id")
         val CUSTOM_THEMES_JSON = stringPreferencesKey("custom_themes_json")
         val MATERIAL_YOU = booleanPreferencesKey("material_you_enabled")
+        val STITCH_THEME_MIGRATED_V1 = booleanPreferencesKey("stitch_theme_v1_migrated")
         val SMOOTH_MOTION = booleanPreferencesKey("smooth_motion_enabled")
         val COMPACT_MODE = booleanPreferencesKey("compact_mode_enabled")
         val ENABLE_3D_FEATURES = booleanPreferencesKey("enable_3d_features")
@@ -336,10 +360,23 @@ class SettingsPreferences(context: Context) {
     }
 
     private fun readSettings(prefs: Preferences): AppSettings {
-        val resolvedThemeMode = AppThemeMode.fromStorageKey(prefs[Keys.THEME_MODE])
+        val stitchMigrated = prefs[Keys.STITCH_THEME_MIGRATED_V1] == true
+        val resolvedThemeMode = if (stitchMigrated) {
+            AppThemeMode.fromStorageKey(prefs[Keys.THEME_MODE])
+        } else {
+            AppThemeMode.DARK
+        }
+        val resolvedPalette = if (stitchMigrated) {
+            AppThemePalette.fromStorageKey(prefs[Keys.THEME_PALETTE])
+        } else {
+            AppThemePalette.KOLAM_STUDIO
+        }
+        val resolvedMaterialYou = if (stitchMigrated) (prefs[Keys.MATERIAL_YOU] ?: false) else false
         val parsedCustomThemes = CustomUiThemeCodec.decodeList(prefs[Keys.CUSTOM_THEMES_JSON])
-        val resolvedCustomId = prefs[Keys.ACTIVE_CUSTOM_THEME_ID]
-            ?.takeIf { id -> id.isNotBlank() && parsedCustomThemes.any { it.id == id } }
+        val resolvedCustomId = if (stitchMigrated) {
+            prefs[Keys.ACTIVE_CUSTOM_THEME_ID]
+                ?.takeIf { id -> id.isNotBlank() && parsedCustomThemes.any { it.id == id } }
+        } else null
         return AppSettings(
             homeQuickToggleEnabled = prefs[Keys.HOME_QUICK_TOGGLE_ENABLED] ?: true,
             homeStartTab = HomeStartTab.fromStorageKey(prefs[Keys.HOME_START_TAB]),
@@ -365,10 +402,10 @@ class SettingsPreferences(context: Context) {
             transparentThemeEnabled = prefs[Keys.TRANSPARENT_THEME] ?: false,
             isDarkMode = resolvedThemeMode.isDarkFamily,
             themeMode = resolvedThemeMode,
-            themePalette = AppThemePalette.fromStorageKey(prefs[Keys.THEME_PALETTE]),
+            themePalette = resolvedPalette,
             activeCustomThemeId = resolvedCustomId,
             customThemes = parsedCustomThemes,
-            materialYouEnabled = prefs[Keys.MATERIAL_YOU] ?: true,
+            materialYouEnabled = resolvedMaterialYou,
             smoothMotionEnabled = prefs[Keys.SMOOTH_MOTION] ?: true,
             compactModeEnabled = prefs[Keys.COMPACT_MODE] ?: false,
             enable3dFeatures = prefs[Keys.ENABLE_3D_FEATURES] ?: true,
@@ -436,7 +473,14 @@ class SettingsPreferences(context: Context) {
                     .replace('\n', ' ')
                     .take(AppSettings.MAX_WATERMARK_LENGTH)
             )
-            if (updated == current) return@edit
+            if (updated == current && prefs[Keys.STITCH_THEME_MIGRATED_V1] == true) return@edit
+            if (prefs[Keys.STITCH_THEME_MIGRATED_V1] != true) {
+                prefs[Keys.STITCH_THEME_MIGRATED_V1] = true
+                prefs[Keys.THEME_MODE] = updated.themeMode.name
+                prefs[Keys.THEME_PALETTE] = updated.themePalette.name
+                prefs[Keys.MATERIAL_YOU] = updated.materialYouEnabled
+                prefs[Keys.IS_DARK_MODE] = updated.isDarkMode
+            }
 
             if (updated.homeQuickToggleEnabled != current.homeQuickToggleEnabled) prefs[Keys.HOME_QUICK_TOGGLE_ENABLED] = updated.homeQuickToggleEnabled
             if (updated.homeStartTab != current.homeStartTab) prefs[Keys.HOME_START_TAB] = updated.homeStartTab.name

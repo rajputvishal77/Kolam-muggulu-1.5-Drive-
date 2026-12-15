@@ -13,6 +13,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
@@ -55,6 +57,8 @@ import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingToolbarDefaults
@@ -64,6 +68,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedTextField
@@ -75,11 +80,10 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -88,6 +92,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,6 +103,8 @@ import com.example.data.KolamJsonCodec
 import com.example.engine.KolamDesign
 import com.example.ui.AppDestination
 import com.example.ui.KolamViewModel
+import com.example.ui.components.ExpressiveActionMenuItem
+import com.example.ui.components.ExpressiveMenuGroupHeader
 import com.example.ui.screens.ArPreviewScreen
 import com.example.ui.screens.DrawScreen
 import com.example.ui.screens.GalleryScreen
@@ -112,6 +120,7 @@ import com.example.ui.sheets.VideoExportSheet
 import com.example.ui.theme.KolamStudioTheme
 import com.example.ui.theme.M3Motion
 import com.example.ui.theme.OrionPolygonBadge
+import com.example.ui.theme.RobotoMonoFontFamily
 import com.example.ui.theme.m3SpringPress
 
 class MainActivity : ComponentActivity() {
@@ -230,16 +239,19 @@ fun KolamStudioApp(viewModel: KolamViewModel) {
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
         val useNavRail = maxWidth >= 600.dp
         val isCompactHeight = maxHeight < 500.dp
+        val isNarrowWidth = maxWidth < 360.dp || density.fontScale > 1.2f
 
         val topBar: @Composable () -> Unit = {
-            if (!learnFocusHidden) {
+            if (!learnFocusHidden && currentTab == AppDestination.LEARN) {
                 StudioTopBar(
                     activeDesign = activeDesign,
                     loopCount = geometry.loopCount,
                     currentTab = currentTab,
                     compactHeight = isCompactHeight,
+                    narrowWidth = isNarrowWidth,
                     onOpenDots = { viewModel.setShowDotsSheet(true) },
                     onOpenShare = { viewModel.setShowShareSheet(true) },
                     onOpenLookAndFeel = { viewModel.setShowLookAndFeelSheet(true) },
@@ -346,6 +358,14 @@ fun KolamStudioApp(viewModel: KolamViewModel) {
         } else {
             val effectiveDockVisible = !learnFocusHidden
             val motionScheme = MaterialTheme.motionScheme
+            var measuredDockHeightPx by remember { mutableIntStateOf(0) }
+            val resolvedDockClearanceDp = if (!effectiveDockVisible) {
+                0.dp
+            } else if (measuredDockHeightPx > 0) {
+                with(density) { measuredDockHeightPx.toDp() }
+            } else {
+                86.dp
+            }
 
             Box(modifier = Modifier.fillMaxSize()) {
                 Scaffold(
@@ -355,7 +375,7 @@ fun KolamStudioApp(viewModel: KolamViewModel) {
                         Box(
                             modifier = Modifier
                                 .navigationBarsPadding()
-                                .padding(bottom = if (effectiveDockVisible) 90.dp else 14.dp)
+                                .padding(bottom = if (effectiveDockVisible) resolvedDockClearanceDp + 6.dp else 14.dp)
                         ) {
                             snackHost()
                         }
@@ -367,7 +387,7 @@ fun KolamStudioApp(viewModel: KolamViewModel) {
                         enable3dFeatures = settings.enable3dFeatures,
                         viewModel = viewModel,
                         contentPadding = innerPadding,
-                        bottomNavClearance = PaddingValues(bottom = if (effectiveDockVisible) 86.dp else 0.dp)
+                        bottomNavClearance = PaddingValues(bottom = resolvedDockClearanceDp)
                     )
                 }
 
@@ -385,11 +405,13 @@ fun KolamStudioApp(viewModel: KolamViewModel) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .onSizeChanged { measuredDockHeightPx = it.height }
+                            .padding(horizontal = if (isNarrowWidth) 10.dp else 16.dp, vertical = if (isCompactHeight) 6.dp else 10.dp)
                     ) {
                         ExpressiveFloatingBottomDock(
                             tabs = visibleNavTabs,
                             currentTab = currentTab,
+                            compactWidth = isNarrowWidth,
                             onSelectTab = { dest -> viewModel.selectTab(dest) }
                         )
                     }
@@ -467,27 +489,29 @@ fun KolamStudioApp(viewModel: KolamViewModel) {
 private fun ExpressiveFloatingBottomDock(
     tabs: List<NavTabSpec>,
     currentTab: AppDestination,
+    compactWidth: Boolean = false,
     onSelectTab: (AppDestination) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     HorizontalFloatingToolbar(
         expanded = true,
         colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
-            toolbarContainerColor = cs.surfaceContainerHigh.copy(alpha = 0.96f),
+            toolbarContainerColor = cs.surfaceContainerLow.copy(alpha = 0.96f),
             toolbarContentColor = cs.onSurface
         ),
-        shape = RoundedCornerShape(28.dp),
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+        shape = CircleShape,
+        contentPadding = PaddingValues(horizontal = if (compactWidth) 4.dp else 6.dp, vertical = if (compactWidth) 4.dp else 5.dp),
         expandedShadowElevation = 8.dp,
         modifier = Modifier
             .widthIn(max = 460.dp)
             .fillMaxWidth()
+            .border(1.dp, cs.outlineVariant.copy(alpha = 0.85f), CircleShape)
             .testTag("studio_navigation_bar")
     ) {
         tabs.forEach { tab ->
             val selected = currentTab == tab.destination
             val pillBg by animateColorAsState(
-                targetValue = if (selected) cs.secondaryContainer else cs.surfaceContainerHigh.copy(alpha = 0f),
+                targetValue = if (selected) cs.secondaryContainer else cs.surfaceContainerLow.copy(alpha = 0f),
                 animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                 label = "dock_pill_bg_${tab.label}"
             )
@@ -500,12 +524,12 @@ private fun ExpressiveFloatingBottomDock(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 52.dp)
+                    .heightIn(min = 48.dp)
                     .m3SpringPress()
                     .clip(CircleShape)
                     .background(pillBg)
                     .clickable { onSelectTab(tab.destination) }
-                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                    .padding(horizontal = if (compactWidth) 3.dp else 6.dp, vertical = 5.dp)
                     .testTag(tab.testTag)
             ) {
                 Column(
@@ -517,7 +541,7 @@ private fun ExpressiveFloatingBottomDock(
                         selectedIcon = tab.selectedIcon,
                         unselectedIcon = tab.unselectedIcon,
                         contentDescription = tab.label,
-                        tint = if (selected) cs.primary else fgColor
+                        tint = if (selected) cs.onSecondaryContainer else fgColor
                     )
                     Text(
                         text = tab.label,
@@ -619,6 +643,37 @@ private fun StudioTabHost(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun StitchTopBarActionButton(
+    icon: ImageVector,
+    contentDescription: String,
+    compact: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        color = cs.surfaceContainerLow,
+        contentColor = cs.onSurfaceVariant,
+        shape = CircleShape,
+        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.85f)),
+        modifier = Modifier
+            .size(if (compact) 36.dp else 40.dp)
+            .m3SpringPress()
+            .testTag(testTag)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                modifier = Modifier.size(if (compact) 18.dp else 20.dp)
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun StudioTopBar(
@@ -626,115 +681,189 @@ private fun StudioTopBar(
     loopCount: Int,
     currentTab: AppDestination,
     compactHeight: Boolean = false,
+    narrowWidth: Boolean = false,
     onOpenDots: () -> Unit,
     onOpenShare: () -> Unit,
     onOpenLookAndFeel: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    TopAppBar(
-        expandedHeight = if (compactHeight) 48.dp else TopAppBarDefaults.TopAppBarExpandedHeight,
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = colorScheme.surfaceContainerLow,
-            titleContentColor = colorScheme.onSurface,
-            actionIconContentColor = colorScheme.onSurfaceVariant
-        ),
-        title = {
+    var overflowExpanded by remember { mutableStateOf(false) }
+    Surface(
+        color = colorScheme.surface,
+        contentColor = colorScheme.onSurface,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (narrowWidth) 6.dp else 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .displayCutoutPadding()
+                .heightIn(min = if (compactHeight) 46.dp else 56.dp)
+                .padding(horizontal = if (narrowWidth) 12.dp else 16.dp, vertical = if (compactHeight) 4.dp else 8.dp)
+        ) {
             if (compactHeight) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(end = 6.dp)
+                    modifier = Modifier.weight(1f)
                 ) {
                     Text(
                         text = activeDesign.name,
                         style = MaterialTheme.typography.titleSmallEmphasized,
+                        color = colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    Text(
-                        text = "· ${activeDesign.formula} · ${activeDesign.dots.size} Pulli",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (!narrowWidth) {
+                        Text(
+                            text = "· ${activeDesign.formula} · ${activeDesign.dots.size} Pulli",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = RobotoMonoFontFamily,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             } else {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(1.dp),
-                    modifier = Modifier.padding(end = 6.dp)
+                    modifier = Modifier.weight(1f)
                 ) {
                     Text(
                         text = activeDesign.name,
                         style = MaterialTheme.typography.titleMediumEmphasized,
+                        color = colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "${activeDesign.formula} · ${activeDesign.dots.size} Pulli · $loopCount loop${if (loopCount == 1) "" else "s"}",
                         style = MaterialTheme.typography.labelSmall,
+                        fontFamily = RobotoMonoFontFamily,
                         color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-        },
-        actions = {
-            if (currentTab != AppDestination.AR) {
-                IconButton(
-                    onClick = onOpenDots,
-                    shapes = IconButtonDefaults.shapes(),
-                    modifier = Modifier
-                        .m3SpringPress()
-                        .testTag("topbar_dots_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GridOn,
-                        contentDescription = "Interactive Pulli Grid & Saved Dots"
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (narrowWidth) 6.dp else 8.dp)
+            ) {
+                if (narrowWidth) {
+                    if (currentTab != AppDestination.AR) {
+                        StitchTopBarActionButton(
+                            icon = Icons.Rounded.GridOn,
+                            contentDescription = "Interactive Pulli Grid & Saved Dots",
+                            compact = compactHeight,
+                            testTag = "topbar_dots_button",
+                            onClick = onOpenDots
+                        )
+                    }
+                    Box {
+                        StitchTopBarActionButton(
+                            icon = Icons.Rounded.MoreVert,
+                            contentDescription = "More studio actions",
+                            compact = compactHeight,
+                            testTag = "topbar_overflow_button",
+                            onClick = { overflowExpanded = true }
+                        )
+                        DropdownMenuPopup(
+                            expanded = overflowExpanded,
+                            onDismissRequest = { overflowExpanded = false }
+                        ) {
+                            DropdownMenuGroup(
+                                shapes = MenuDefaults.groupShape(index = 0, count = 2),
+                                containerColor = MenuDefaults.groupStandardContainerColor
+                            ) {
+                                ExpressiveMenuGroupHeader("Studio")
+                                ExpressiveActionMenuItem(
+                                    title = "Theme & Platter",
+                                    supportingText = "Colors, glass & background",
+                                    index = 0,
+                                    count = 2,
+                                    leadingIcon = Icons.Rounded.Contrast,
+                                    onClick = {
+                                        overflowExpanded = false
+                                        onOpenLookAndFeel()
+                                    },
+                                    modifier = Modifier.testTag("topbar_theme_button")
+                                )
+                                ExpressiveActionMenuItem(
+                                    title = "Share & Export",
+                                    supportingText = "PNG, SVG, PDF or video",
+                                    index = 1,
+                                    count = 2,
+                                    leadingIcon = Icons.Rounded.Share,
+                                    onClick = {
+                                        overflowExpanded = false
+                                        onOpenShare()
+                                    },
+                                    modifier = Modifier.testTag("topbar_share_button")
+                                )
+                            }
+                            Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+                            DropdownMenuGroup(
+                                shapes = MenuDefaults.groupShape(index = 1, count = 2),
+                                containerColor = MenuDefaults.groupStandardContainerColor
+                            ) {
+                                ExpressiveMenuGroupHeader("Preferences")
+                                ExpressiveActionMenuItem(
+                                    title = "Settings",
+                                    supportingText = "App & canvas controls",
+                                    index = 0,
+                                    count = 1,
+                                    leadingIcon = Icons.Rounded.Settings,
+                                    onClick = {
+                                        overflowExpanded = false
+                                        onOpenSettings()
+                                    },
+                                    modifier = Modifier.testTag("topbar_settings_button")
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    if (currentTab != AppDestination.AR) {
+                        StitchTopBarActionButton(
+                            icon = Icons.Rounded.GridOn,
+                            contentDescription = "Interactive Pulli Grid & Saved Dots",
+                            compact = compactHeight,
+                            testTag = "topbar_dots_button",
+                            onClick = onOpenDots
+                        )
+                    }
+                    StitchTopBarActionButton(
+                        icon = Icons.Rounded.Contrast,
+                        contentDescription = "Theme & Platter",
+                        compact = compactHeight,
+                        testTag = "topbar_theme_button",
+                        onClick = onOpenLookAndFeel
+                    )
+                    StitchTopBarActionButton(
+                        icon = Icons.Rounded.Share,
+                        contentDescription = "Share and export",
+                        compact = compactHeight,
+                        testTag = "topbar_share_button",
+                        onClick = onOpenShare
+                    )
+                    StitchTopBarActionButton(
+                        icon = Icons.Rounded.Settings,
+                        contentDescription = "Settings",
+                        compact = compactHeight,
+                        testTag = "topbar_settings_button",
+                        onClick = onOpenSettings
                     )
                 }
             }
-            IconButton(
-                onClick = onOpenLookAndFeel,
-                shapes = IconButtonDefaults.shapes(),
-                modifier = Modifier
-                    .m3SpringPress()
-                    .testTag("topbar_theme_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Contrast,
-                    contentDescription = "Theme & Platter"
-                )
-            }
-            IconButton(
-                onClick = onOpenShare,
-                shapes = IconButtonDefaults.shapes(),
-                modifier = Modifier
-                    .m3SpringPress()
-                    .testTag("topbar_share_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Share,
-                    contentDescription = "Share and export"
-                )
-            }
-            IconButton(
-                onClick = onOpenSettings,
-                shapes = IconButtonDefaults.shapes(),
-                modifier = Modifier
-                    .m3SpringPress()
-                    .testTag("topbar_settings_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = "Settings"
-                )
-            }
         }
-    )
+    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

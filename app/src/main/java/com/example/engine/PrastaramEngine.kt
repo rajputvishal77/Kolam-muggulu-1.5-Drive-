@@ -1364,7 +1364,9 @@ object PrastaramEngine {
                 arcLength = 0f,
                 colorHex = stroke.colorHex,
                 widthDp = stroke.widthDp.coerceIn(3f, 24f),
-                isClosed = false
+                isClosed = false,
+                brushStyle = stroke.brushStyle,
+                opacity = stroke.opacity.coerceIn(0.2f, 1f)
             )
         }
         val cum = FloatArray(n)
@@ -1381,7 +1383,9 @@ object PrastaramEngine {
             arcLength = total,
             colorHex = stroke.colorHex,
             widthDp = stroke.widthDp.coerceIn(3f, 24f),
-            isClosed = closedFlag
+            isClosed = closedFlag,
+            brushStyle = stroke.brushStyle,
+            opacity = stroke.opacity.coerceIn(0.2f, 1f)
         )
     }
 

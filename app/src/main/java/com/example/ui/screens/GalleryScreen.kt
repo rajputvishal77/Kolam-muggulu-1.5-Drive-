@@ -26,11 +26,13 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -59,11 +61,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -72,7 +73,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -96,14 +99,16 @@ import com.example.engine.PrastaramEngine
 import com.example.ui.AppDestination
 import com.example.ui.GalleryFilter
 import com.example.ui.KolamViewModel
+import com.example.ui.components.ExpressiveActionMenuItem
+import com.example.ui.components.ExpressiveMenuGroupHeader
 import com.example.ui.components.KolamMiniPreviewCanvas
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.M3EmptyStateCard
 import com.example.ui.theme.M3Motion
 import com.example.ui.theme.OrionThumbnailContainer
+import com.example.ui.theme.RobotoMonoFontFamily
 import com.example.ui.theme.m3SpringPress
 import com.example.ui.theme.m3StaggeredEntrance
-import com.example.ui.theme.rememberAnimatedSegmentedHorizontalShape
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -123,7 +128,7 @@ fun GalleryScreen(
     val isDarkTheme = LocalIsDarkTheme.current
     var renameTarget by remember { mutableStateOf<KolamDesign?>(null) }
 
-    val cardPreviewBg = if (isDarkTheme) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerHighest
+    val cardPreviewBg = if (isDarkTheme) colorScheme.surfaceDim else colorScheme.surfaceContainerHighest
     val activeStrokePalette = settings.strokeColorsForSurface(cardPreviewBg)
     val activeDotColor = settings.dotColorForSurface(cardPreviewBg)
     val systemNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -138,19 +143,23 @@ fun GalleryScreen(
             .background(colorScheme.surface)
             .imePadding()
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Search + Import Header
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+        ) {
+            // Stitch Pill Search + Circular Import & Cloud Sync Actions
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp)
             ) {
                 OutlinedTextField(
                     value = galleryState.searchQuery,
                     onValueChange = { viewModel.setGallerySearch(it) },
-                    placeholder = { Text("Search Kolam or formula…", style = MaterialTheme.typography.bodySmall) },
+                    placeholder = { Text("Search Kolam, Pulli formula…", style = MaterialTheme.typography.bodySmall) },
                     leadingIcon = {
                         Icon(
                             Icons.Rounded.Search,
@@ -173,71 +182,76 @@ fun GalleryScreen(
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(20.dp),
+                    shape = CircleShape,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = colorScheme.surfaceContainerLow,
+                        unfocusedContainerColor = colorScheme.surfaceContainerLow,
+                        focusedBorderColor = colorScheme.primary.copy(alpha = 0.65f),
+                        unfocusedBorderColor = colorScheme.outlineVariant
+                    ),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("gallery_search_input")
                 )
 
-                FilledTonalButton(
+                Surface(
                     onClick = { viewModel.openImportDialog("") },
-                    shapes = ButtonDefaults.shapes(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                    color = colorScheme.secondaryContainer,
+                    contentColor = colorScheme.onSecondaryContainer,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.30f)),
                     modifier = Modifier
+                        .size(48.dp)
                         .m3SpringPress()
                         .testTag("gallery_import_button")
                 ) {
-                    Icon(
-                        Icons.Rounded.Download,
-                        contentDescription = "Import pattern",
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text("Import", style = MaterialTheme.typography.labelLargeEmphasized)
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.Download,
+                            contentDescription = "Import pattern",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
 
                 val isCloudBusy = cloudSyncState.isSigningIn || cloudSyncState.isSyncing || cloudSyncState.isRestoring
-                FilledTonalIconButton(
+                Surface(
                     onClick = { viewModel.openCloudBackupSettings() },
-                    shapes = IconButtonDefaults.shapes(),
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = if (cloudSyncState.isSignedIn) {
-                            colorScheme.primaryContainer
-                        } else {
-                            colorScheme.secondaryContainer
-                        },
-                        contentColor = if (cloudSyncState.isSignedIn) {
-                            colorScheme.onPrimaryContainer
-                        } else {
-                            colorScheme.onSecondaryContainer
-                        }
+                    color = if (cloudSyncState.isSignedIn) colorScheme.tertiaryContainer else colorScheme.secondaryContainer,
+                    contentColor = if (cloudSyncState.isSignedIn) colorScheme.onTertiaryContainer else colorScheme.onSecondaryContainer,
+                    shape = CircleShape,
+                    border = BorderStroke(
+                        1.dp,
+                        if (cloudSyncState.isSignedIn) colorScheme.tertiary.copy(alpha = 0.45f) else colorScheme.outlineVariant
                     ),
                     modifier = Modifier
                         .size(48.dp)
                         .m3SpringPress()
                         .testTag("gallery_cloud_sync_button")
                 ) {
-                    if (isCloudBusy) {
-                        LoadingIndicator(modifier = Modifier.size(22.dp))
-                    } else {
-                        Icon(
-                            imageVector = if (cloudSyncState.isSignedIn) {
-                                Icons.Rounded.CloudDone
-                            } else {
-                                Icons.Rounded.CloudUpload
-                            },
-                            contentDescription = if (cloudSyncState.isSignedIn) {
-                                "Google Drive backup connected"
-                            } else {
-                                "Open Google Drive backup"
-                            },
-                            modifier = Modifier.size(20.dp)
-                        )
+                    Box(contentAlignment = Alignment.Center) {
+                        if (isCloudBusy) {
+                            LoadingIndicator(modifier = Modifier.size(22.dp))
+                        } else {
+                            Icon(
+                                imageVector = if (cloudSyncState.isSignedIn) {
+                                    Icons.Rounded.CloudDone
+                                } else {
+                                    Icons.Rounded.CloudUpload
+                                },
+                                contentDescription = if (cloudSyncState.isSignedIn) {
+                                    "Google Drive backup connected"
+                                } else {
+                                    "Open Google Drive backup"
+                                },
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            // Expressive Segmented Filter Row + Selection Toggle
+            // Stitch Horizontal Pill Filter Chips + Selection Toggle
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -246,46 +260,42 @@ fun GalleryScreen(
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp, vertical = 4.dp)
             ) {
-                val filters = GalleryFilter.entries
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    filters.forEachIndexed { idx, filter ->
-                        val isSelected = galleryState.filter == filter
-                        val segShape = rememberAnimatedSegmentedHorizontalShape(
-                            index = idx,
-                            count = filters.size,
-                            selected = isSelected
-                        )
-                        val segBg by animateColorAsState(
-                            targetValue = if (isSelected) colorScheme.primaryContainer else colorScheme.surfaceContainer,
-                            animationSpec = motionScheme.fastEffectsSpec(),
-                            label = "gallery_filter_bg_$idx"
-                        )
-                        val segFg by animateColorAsState(
-                            targetValue = if (isSelected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
-                            animationSpec = motionScheme.fastEffectsSpec(),
-                            label = "gallery_filter_fg_$idx"
-                        )
-                        Surface(
-                            color = segBg,
-                            contentColor = segFg,
-                            shape = segShape,
-                            modifier = Modifier
-                                .heightIn(min = 42.dp)
-                                .m3SpringPress()
-                                .clip(segShape)
-                                .clickable { viewModel.setGalleryFilter(filter) }
-                                .testTag("gallery_filter_${filter.name.lowercase()}")
+                GalleryFilter.entries.forEachIndexed { idx, filter ->
+                    val isSelected = galleryState.filter == filter
+                    val pillBg by animateColorAsState(
+                        targetValue = if (isSelected) colorScheme.secondaryContainer else colorScheme.surfaceContainer,
+                        animationSpec = motionScheme.fastEffectsSpec(),
+                        label = "gallery_filter_bg_$idx"
+                    )
+                    val pillFg by animateColorAsState(
+                        targetValue = if (isSelected) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant,
+                        animationSpec = motionScheme.fastEffectsSpec(),
+                        label = "gallery_filter_fg_$idx"
+                    )
+                    Surface(
+                        color = pillBg,
+                        contentColor = pillFg,
+                        shape = CircleShape,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isSelected) colorScheme.primary.copy(alpha = 0.40f) else colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 38.dp)
+                            .m3SpringPress()
+                            .clip(CircleShape)
+                            .clickable { viewModel.setGalleryFilter(filter) }
+                            .testTag("gallery_filter_${filter.name.lowercase()}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
-                            ) {
-                                Text(
-                                    text = filter.label,
-                                    style = if (isSelected) MaterialTheme.typography.labelMediumEmphasized else MaterialTheme.typography.labelMedium,
-                                    maxLines = 1
-                                )
-                            }
+                            Text(
+                                text = filter.label,
+                                style = if (isSelected) MaterialTheme.typography.labelMediumEmphasized else MaterialTheme.typography.labelMedium,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -293,6 +303,7 @@ fun GalleryScreen(
                 FilterChip(
                     selected = galleryState.selectionMode,
                     onClick = { viewModel.toggleGallerySelectionMode() },
+                    shape = CircleShape,
                     label = {
                         Text(
                             text = if (galleryState.selectionMode) "${galleryState.selectedIds.size} Selected" else "Select",
@@ -301,8 +312,14 @@ fun GalleryScreen(
                     },
                     colors = FilterChipDefaults.filterChipColors(
                         containerColor = colorScheme.surfaceContainer,
-                        selectedContainerColor = colorScheme.primaryContainer,
-                        selectedLabelColor = colorScheme.onPrimaryContainer
+                        selectedContainerColor = colorScheme.secondaryContainer,
+                        selectedLabelColor = colorScheme.onSecondaryContainer
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = galleryState.selectionMode,
+                        borderColor = colorScheme.outlineVariant,
+                        selectedBorderColor = colorScheme.primary.copy(alpha = 0.45f)
                     ),
                     modifier = Modifier.testTag("gallery_select_mode_toggle")
                 )
@@ -389,7 +406,7 @@ fun GalleryScreen(
                 ) {
                     itemsIndexed(designs, key = { _, item -> item.id }) { idx, item ->
                         val isSelected = item.id in galleryState.selectedIds
-                        val previewHeight = if (idx % 3 == 0) 172.dp else 142.dp
+                        val previewHeight = if (idx % 3 == 1) 186.dp else 148.dp
                         GalleryKolamCard(
                             design = item,
                             previewHeight = previewHeight,
@@ -437,7 +454,7 @@ fun GalleryScreen(
             onClick = { viewModel.selectTab(AppDestination.DRAW) },
             icon = { Icon(Icons.Rounded.Draw, contentDescription = null) },
             text = { Text("Draw Kolam", style = MaterialTheme.typography.labelLargeEmphasized) },
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(16.dp),
             containerColor = colorScheme.primary,
             contentColor = colorScheme.onPrimary,
             modifier = Modifier
@@ -523,14 +540,14 @@ private fun GalleryKolamCard(
     val colorScheme = MaterialTheme.colorScheme
     var menuExpanded by remember { mutableStateOf(false) }
     val geom = rememberCachedGalleryGeometry(design)
-    val cardShape = RoundedCornerShape(20.dp)
+    val cardShape = RoundedCornerShape(24.dp)
 
     Card(
-        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainer),
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainerLow),
         shape = cardShape,
         border = BorderStroke(
             width = if (selected) 2.dp else 1.dp,
-            color = if (selected) colorScheme.primary else colorScheme.outlineVariant.copy(alpha = 0.65f)
+            color = if (selected) colorScheme.primary else colorScheme.outlineVariant.copy(alpha = 0.85f)
         ),
         modifier = modifier
             .fillMaxWidth()
@@ -542,7 +559,7 @@ private fun GalleryKolamCard(
             )
             .testTag("gallery_card_${design.id}")
     ) {
-        Column {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -559,7 +576,7 @@ private fun GalleryKolamCard(
                     precomputedGeometry = geom,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(10.dp)
+                        .padding(14.dp)
                 )
 
                 if (selectionMode) {
@@ -569,130 +586,180 @@ private fun GalleryKolamCard(
                         tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(8.dp)
+                            .padding(10.dp)
                             .size(22.dp)
                     )
                 } else {
-                    IconButton(
+                    Surface(
                         onClick = onToggleFavorite,
+                        color = colorScheme.surfaceContainer.copy(alpha = 0.90f),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.70f)),
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .size(40.dp)
+                            .padding(10.dp)
+                            .size(32.dp)
                     ) {
-                        Icon(
-                            imageVector = if (design.isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = "Favorite",
-                            tint = if (design.isFavorite) colorScheme.primary else colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (design.isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = "Favorite",
+                                tint = if (design.isFavorite) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
-                }
-
-                Surface(
-                    color = colorScheme.surfaceContainerLowest.copy(alpha = 0.90f),
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(8.dp)
-                ) {
-                    Text(
-                        text = design.formula,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
                 }
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Text(
                         text = design.name,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleSmallEmphasized,
                         color = colorScheme.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        text = if (design.hideAutoWeave && geom.markerStrokeMetrics.isNotEmpty()) {
-                            buildString {
-                                append("${geom.markerStrokeMetrics.size} Strokes")
-                                if (design.dots.isNotEmpty()) append(" · ${design.dots.size} Pulli")
-                            }
-                        } else {
-                            "${design.dots.size} Pulli · ${geom.loopCount} Loop${if (geom.loopCount == 1) "" else "s"}"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
 
-                Box {
-                    IconButton(
-                        onClick = { menuExpanded = true },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "More actions",
-                            tint = colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false },
-                        containerColor = colorScheme.surfaceContainerHigh
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Open in Learn", color = colorScheme.onSurface) },
-                            leadingIcon = { Icon(Icons.Rounded.PlayArrow, null, tint = colorScheme.primary) },
-                            onClick = { menuExpanded = false; onOpenLearn() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Edit in Draw", color = colorScheme.onSurface) },
-                            leadingIcon = { Icon(Icons.Rounded.Edit, null, tint = colorScheme.onSurface) },
-                            onClick = { menuExpanded = false; onEditDraw() }
-                        )
-                        if (showArAction) {
-                            DropdownMenuItem(
-                                text = { Text("Preview in AR", color = colorScheme.onSurface) },
-                                leadingIcon = { Icon(Icons.Rounded.ViewInAr, null, tint = colorScheme.onSurface) },
-                                onClick = { menuExpanded = false; onPreviewAr() }
+                    Box {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "More actions",
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
-                        DropdownMenuItem(
-                            text = { Text("Save to Explore", color = colorScheme.onSurface) },
-                            leadingIcon = { Icon(Icons.Rounded.Explore, null, tint = colorScheme.primary) },
-                            onClick = { menuExpanded = false; onSaveToExplore() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Share", color = colorScheme.onSurface) },
-                            leadingIcon = { Icon(Icons.Rounded.Share, null, tint = colorScheme.onSurface) },
-                            onClick = { menuExpanded = false; onShare() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Rename", color = colorScheme.onSurface) },
-                            leadingIcon = { Icon(Icons.Rounded.Edit, null, tint = colorScheme.onSurface) },
-                            onClick = { menuExpanded = false; onRename() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Duplicate", color = colorScheme.onSurface) },
-                            leadingIcon = { Icon(Icons.Rounded.ContentCopy, null, tint = colorScheme.onSurface) },
-                            onClick = { menuExpanded = false; onDuplicate() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Delete", color = colorScheme.error) },
-                            leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = colorScheme.error) },
-                            onClick = { menuExpanded = false; onDelete() }
-                        )
+                        DropdownMenuPopup(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false }
+                        ) {
+                            // Group 0: Studio Modes
+                            val studioCount = if (showArAction) 3 else 2
+                            DropdownMenuGroup(
+                                shapes = MenuDefaults.groupShape(index = 0, count = 3),
+                                containerColor = MenuDefaults.groupStandardContainerColor
+                            ) {
+                                ExpressiveMenuGroupHeader("Open In")
+                                ExpressiveActionMenuItem(
+                                    title = "Open in Learn",
+                                    index = 0,
+                                    count = studioCount,
+                                    leadingIcon = Icons.Rounded.PlayArrow,
+                                    onClick = { menuExpanded = false; onOpenLearn() }
+                                )
+                                ExpressiveActionMenuItem(
+                                    title = "Edit in Draw",
+                                    index = 1,
+                                    count = studioCount,
+                                    leadingIcon = Icons.Rounded.Edit,
+                                    onClick = { menuExpanded = false; onEditDraw() }
+                                )
+                                if (showArAction) {
+                                    ExpressiveActionMenuItem(
+                                        title = "Preview in AR",
+                                        index = 2,
+                                        count = studioCount,
+                                        leadingIcon = Icons.Rounded.ViewInAr,
+                                        onClick = { menuExpanded = false; onPreviewAr() }
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+
+                            // Group 1: Share & Organize
+                            DropdownMenuGroup(
+                                shapes = MenuDefaults.groupShape(index = 1, count = 3),
+                                containerColor = MenuDefaults.groupStandardContainerColor
+                            ) {
+                                ExpressiveMenuGroupHeader("Organize")
+                                ExpressiveActionMenuItem(
+                                    title = "Save to Explore",
+                                    index = 0,
+                                    count = 4,
+                                    leadingIcon = Icons.Rounded.Explore,
+                                    onClick = { menuExpanded = false; onSaveToExplore() }
+                                )
+                                ExpressiveActionMenuItem(
+                                    title = "Share",
+                                    index = 1,
+                                    count = 4,
+                                    leadingIcon = Icons.Rounded.Share,
+                                    onClick = { menuExpanded = false; onShare() }
+                                )
+                                ExpressiveActionMenuItem(
+                                    title = "Rename",
+                                    index = 2,
+                                    count = 4,
+                                    leadingIcon = Icons.Rounded.Edit,
+                                    onClick = { menuExpanded = false; onRename() }
+                                )
+                                ExpressiveActionMenuItem(
+                                    title = "Duplicate",
+                                    index = 3,
+                                    count = 4,
+                                    leadingIcon = Icons.Rounded.ContentCopy,
+                                    onClick = { menuExpanded = false; onDuplicate() }
+                                )
+                            }
+
+                            Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+
+                            // Group 2: Destructive
+                            DropdownMenuGroup(
+                                shapes = MenuDefaults.groupShape(index = 2, count = 3),
+                                containerColor = MenuDefaults.groupStandardContainerColor
+                            ) {
+                                ExpressiveActionMenuItem(
+                                    title = "Delete",
+                                    index = 0,
+                                    count = 1,
+                                    leadingIcon = Icons.Rounded.Delete,
+                                    isDestructive = true,
+                                    onClick = { menuExpanded = false; onDelete() }
+                                )
+                            }
+                        }
                     }
+                }
+
+                // Stitch Emerald Monospace Pulli Badge
+                val badgeText = if (design.hideAutoWeave && geom.markerStrokeMetrics.isNotEmpty()) {
+                    buildString {
+                        append("${geom.markerStrokeMetrics.size} Strokes")
+                        if (design.dots.isNotEmpty()) append(" · ${design.dots.size} Pulli")
+                    }
+                } else {
+                    "${design.dots.size} Pulli · ${design.formula}"
+                }
+                Surface(
+                    color = colorScheme.tertiaryContainer,
+                    contentColor = colorScheme.onTertiaryContainer,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, colorScheme.tertiary.copy(alpha = 0.25f))
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmallEmphasized,
+                        fontFamily = RobotoMonoFontFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    )
                 }
             }
         }

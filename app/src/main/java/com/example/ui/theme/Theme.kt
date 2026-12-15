@@ -26,9 +26,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
-val LocalIsDarkTheme = compositionLocalOf { false }
-val LocalThemeMode = compositionLocalOf { AppThemeMode.SYSTEM }
-val LocalThemePalette = compositionLocalOf { AppThemePalette.ORION_INDIGO }
+val LocalIsDarkTheme = compositionLocalOf { true }
+val LocalThemeMode = compositionLocalOf { AppThemeMode.DARK }
+val LocalThemePalette = compositionLocalOf { AppThemePalette.KOLAM_STUDIO }
 val LocalActiveCustomTheme = compositionLocalOf<CustomUiTheme?> { null }
 val LocalSmoothMotionEnabled = compositionLocalOf { true }
 val LocalTransparentTheme = compositionLocalOf { false }
@@ -58,8 +58,8 @@ private object InstantMotion : MotionScheme {
 val KolamShapes = Shapes(
     extraSmall = RoundedCornerShape(4.dp),
     small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 
@@ -96,10 +96,10 @@ fun glassBorderColor(transparentTheme: Boolean): Color {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun KolamStudioTheme(
-    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    themePalette: AppThemePalette = AppThemePalette.ORION_INDIGO,
+    themeMode: AppThemeMode = AppThemeMode.DARK,
+    themePalette: AppThemePalette = AppThemePalette.KOLAM_STUDIO,
     activeCustomTheme: CustomUiTheme? = null,
-    materialYouEnabled: Boolean = true,
+    materialYouEnabled: Boolean = false,
     transparentThemeEnabled: Boolean = false,
     smoothMotionEnabled: Boolean = true,
     content: @Composable () -> Unit

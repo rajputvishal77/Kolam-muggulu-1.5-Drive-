@@ -4,8 +4,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,6 +33,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -71,6 +74,7 @@ import androidx.compose.material.icons.rounded.RotateLeft
 import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SquareFoot
@@ -119,6 +123,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -126,6 +131,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -136,11 +143,15 @@ import com.example.data.ExploreUploadStore
 import com.example.engine.DrawCanvasTool
 import com.example.engine.ExploreCategory
 import com.example.engine.KolamColorMode
+import com.example.engine.MarkerBrushStyle
 import com.example.engine.MarkerTipPreset
 import com.example.engine.PrastaramEngine
 import com.example.ui.AppDestination
 import com.example.ui.DotEditTool
 import com.example.ui.KolamViewModel
+import com.example.ui.components.ExpressiveActionMenuItem
+import com.example.ui.components.ExpressiveCheckableMenuItem
+import com.example.ui.components.ExpressiveMenuGroupHeader
 import com.example.ui.components.KolamStageCanvas
 import com.example.ui.theme.DrawingPaletteMode
 import com.example.ui.theme.EmeraldAlignedDark
@@ -218,32 +229,49 @@ fun DrawScreen(
             .fillMaxSize()
             .background(colorScheme.surface)
     ) {
+        // Subtle Stitch studio radial dot-grid backdrop (kolam-grid-bg)
+        val gridDotTint = colorScheme.onSurface.copy(alpha = 0.08f)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val stepPx = 22.dp.toPx()
+            val dotRadius = 1.1.dp.toPx()
+            var y = stepPx * 0.5f
+            while (y < size.height) {
+                var x = stepPx * 0.5f
+                while (x < size.width) {
+                    drawCircle(color = gridDotTint, radius = dotRadius, center = Offset(x, y))
+                    x += stepPx
+                }
+                y += stepPx
+            }
+        }
         val isCompactHeight = maxHeight < 500.dp
         val compactPanelMaxHeight = (maxHeight * 0.36f).coerceAtLeast(100.dp)
-        val topSafeClearance = if (drawState.focusMode) {
+        val density = LocalDensity.current
+        val isNarrowWidth = maxWidth < 360.dp || density.fontScale > 1.15f
+        var measuredTopOverlayPx by remember { mutableIntStateOf(0) }
+        var measuredBottomOverlayPx by remember { mutableIntStateOf(0) }
+        val fallbackTopClearance = topBarInsetPadding.calculateTopPadding() + (if (isCompactHeight) 52.dp else 56.dp)
+        val fallbackBottomClearance = bottomNavInsetPadding.calculateBottomPadding() + (if (isCompactHeight) 64.dp else 72.dp)
+        val targetTopClearance = if (drawState.focusMode) {
             12.dp
-        } else if (isCompactHeight) {
-            topBarInsetPadding.calculateTopPadding() + (if (drawState.onCanvasEditMode) 96.dp else 52.dp)
         } else {
-            topBarInsetPadding.calculateTopPadding() + (if (drawState.onCanvasEditMode) 152.dp else 106.dp)
+            (if (measuredTopOverlayPx > 0) with(density) { measuredTopOverlayPx.toDp() } else fallbackTopClearance) + 4.dp
         }
-        val bottomSafeClearance = if (drawState.focusMode) {
+        val targetBottomClearance = if (drawState.focusMode) {
             12.dp
-        } else if (isCompactHeight) {
-            bottomNavInsetPadding.calculateBottomPadding() +
-                when {
-                    drawState.toolbarExpanded || drawState.activeTool == DrawCanvasTool.MARKER -> 156.dp
-                    else -> 64.dp
-                }
         } else {
-            bottomNavInsetPadding.calculateBottomPadding() +
-                when {
-                    drawState.toolbarExpanded && drawState.activeTool == DrawCanvasTool.MARKER -> 304.dp
-                    drawState.toolbarExpanded -> 244.dp
-                    drawState.activeTool == DrawCanvasTool.MARKER -> 152.dp
-                    else -> 82.dp
-                }
+            (if (measuredBottomOverlayPx > 0) with(density) { measuredBottomOverlayPx.toDp() } else fallbackBottomClearance) + 4.dp
         }
+        val topSafeClearance by animateDpAsState(
+            targetValue = targetTopClearance,
+            animationSpec = motionScheme.fastSpatialSpec(),
+            label = "draw_top_safe_clearance"
+        )
+        val bottomSafeClearance by animateDpAsState(
+            targetValue = targetBottomClearance,
+            animationSpec = motionScheme.fastSpatialSpec(),
+            label = "draw_bottom_safe_clearance"
+        )
         // 1. Full-bleed Interactive Prastaram Canvas Stage
         KolamStageCanvas(
             design = design,
@@ -262,6 +290,9 @@ fun DrawScreen(
             activeTool = drawState.activeTool,
             activeMarkerColorHex = drawState.markerColorHex,
             activeMarkerWidthDp = drawState.markerWidthDp,
+            activeMarkerBrushStyle = drawState.markerBrushStyle,
+            activeMarkerOpacity = drawState.markerOpacity,
+            markerStabilizerEnabled = drawState.markerStabilizerEnabled,
             markerEraserActive = drawState.markerEraserActive,
             smartLoopCloseEnabled = drawState.smartLoopCloseEnabled,
             markerMirrorEnabled = drawState.markerMirrorEnabled,
@@ -305,205 +336,236 @@ fun DrawScreen(
                 verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 4.dp else 6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onSizeChanged { size ->
+                        measuredTopOverlayPx = size.height
+                    }
+                    .statusBarsPadding()
                     .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
                     .padding(topBarInsetPadding)
-                    .padding(horizontal = 12.dp, vertical = if (isCompactHeight) 4.dp else 8.dp)
+                    .padding(horizontal = if (isNarrowWidth) 10.dp else 14.dp, vertical = if (isCompactHeight) 4.dp else 8.dp)
             ) {
-            if (!isCompactHeight) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (settings.topPatternInfo) {
-                    val hasPulledTips = design.vertexOffsets.isNotEmpty()
-                    Surface(
-                        color = panelSurfaceColor,
-                        shape = MaterialTheme.shapes.large,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = when {
-                                isSingleStrokeSikku -> alignedEmerald.copy(alpha = 0.7f)
-                                hasPulledTips -> alignedEmerald.copy(alpha = 0.55f)
-                                else -> borderStrokeColor
-                            }
-                        ),
-                        tonalElevation = if (transparentTheme) 0.dp else 2.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(MaterialTheme.shapes.large)
-                            .clickable { viewModel.setShowDotsSheet(true) }
-                            .testTag("draw_top_pattern_info")
-                    ) {
-                        val tipSuffix = if (hasPulledTips) {
-                            " · ${design.vertexOffsets.size} Tip${if (design.vertexOffsets.size == 1) "" else "s"}"
-                        } else {
-                            " · R ${String.format("%.2f", design.loopRadius)}u"
-                        }
-                        val markSuffix = if (geometry.markerStrokeMetrics.isNotEmpty()) {
-                            " · ${geometry.markerStrokeMetrics.size} Mark"
-                        } else ""
-                        Text(
-                            text = if (isSingleStrokeSikku) {
-                                "${design.formula} · 1-Stroke$markSuffix$tipSuffix"
-                            } else {
-                                "${design.formula} · ${geometry.loopCount} Loop${if (geometry.loopCount == 1) "" else "s"}$markSuffix$tipSuffix"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (isSingleStrokeSikku) alignedEmerald else colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                        )
-                    }
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    DrawZoomChip(
-                        label = "−",
-                        index = 0,
-                        count = 3,
-                        panelColor = panelSurfaceColor,
-                        borderColor = borderStrokeColor,
-                        testTag = "draw_zoom_out",
-                        onClick = { viewModel.adjustDrawZoom(0.82f) }
-                    )
-                    DrawZoomChip(
-                        label = "${(drawState.zoom * 100).roundToInt()}%",
-                        index = 1,
-                        count = 3,
-                        panelColor = panelSurfaceColor,
-                        borderColor = borderStrokeColor,
-                        testTag = "draw_zoom_reset",
-                        onClick = { viewModel.adjustDrawZoom(1f, reset = true) }
-                    )
-                    DrawZoomChip(
-                        label = "+",
-                        index = 2,
-                        count = 3,
-                        panelColor = panelSurfaceColor,
-                        borderColor = borderStrokeColor,
-                        testTag = "draw_zoom_in",
-                        onClick = { viewModel.adjustDrawZoom(1.22f) }
-                    )
-                }
+            // Single sleek top row: Weave | Marker | Pan switcher + M3 Expressive Grouped Zoom/Info Menu
+            var viewMenuExpanded by remember { mutableStateOf(false) }
+            val viewChevronRotation by animateFloatAsState(
+                targetValue = if (viewMenuExpanded) 180f else 0f,
+                animationSpec = motionScheme.fastSpatialSpec(),
+                label = "draw_view_menu_chevron"
+            )
+            val hasPulledTips = design.vertexOffsets.isNotEmpty()
+            val tipSuffix = if (hasPulledTips) {
+                " · ${design.vertexOffsets.size} Tip${if (design.vertexOffsets.size == 1) "" else "s"}"
+            } else {
+                " · R ${String.format("%.2f", design.loopRadius)}u"
             }
+            val markSuffix = if (geometry.markerStrokeMetrics.isNotEmpty()) {
+                " · ${geometry.markerStrokeMetrics.size} Mark"
+            } else ""
+            val patternSummary = if (isSingleStrokeSikku) {
+                "${design.formula} · 1-Stroke$markSuffix$tipSuffix"
+            } else {
+                "${design.formula} · ${geometry.loopCount} Loop${if (geometry.loopCount == 1) "" else "s"}$markSuffix$tipSuffix"
             }
 
-            // Expressive Weave | Marker | Pan Tool Switcher + (Inline Zoom in landscape) + Focus Toggle
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                Surface(
+                    color = panelSurfaceColor,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, borderStrokeColor),
+                    tonalElevation = if (transparentTheme) 0.dp else 2.dp,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("draw_tool_switcher")
                 ) {
-                    val toolItems = listOf(
-                        Triple(DrawCanvasTool.WEAVE, Icons.Rounded.AutoFixHigh, "draw_tool_weave"),
-                        Triple(DrawCanvasTool.MARKER, Icons.Rounded.Edit, "draw_tool_marker"),
-                        Triple(DrawCanvasTool.PAN, Icons.Rounded.OpenWith, "draw_pan_toggle")
-                    )
-                    toolItems.forEachIndexed { idx, (tool, icon, tag) ->
-                        val checked = drawState.activeTool == tool
-                        val shapes = when (idx) {
-                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                            toolItems.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                        }
-                        ToggleButton(
-                            checked = checked,
-                            onCheckedChange = { viewModel.setDrawTool(tool) },
-                            shapes = shapes,
-                            colors = ToggleButtonDefaults.toggleButtonColors(
-                                containerColor = panelSurfaceColor,
-                                contentColor = colorScheme.onSurfaceVariant,
-                                checkedContainerColor = colorScheme.primaryContainer,
-                                checkedContentColor = colorScheme.onPrimaryContainer
-                            ),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 40.dp)
-                                .m3SpringPress()
-                                .testTag(tag)
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = "${tool.label} tool",
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = tool.label,
-                                style = if (checked) MaterialTheme.typography.labelMediumEmphasized else MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                if (isCompactHeight) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(3.dp)
                     ) {
-                        DrawZoomChip(
-                            label = "−",
-                            index = 0,
-                            count = 3,
-                            panelColor = panelSurfaceColor,
-                            borderColor = borderStrokeColor,
-                            testTag = "draw_zoom_out",
-                            onClick = { viewModel.adjustDrawZoom(0.82f) }
+                        val toolItems = listOf(
+                            Triple(DrawCanvasTool.WEAVE, Icons.Rounded.AutoFixHigh, "draw_tool_weave"),
+                            Triple(DrawCanvasTool.MARKER, Icons.Rounded.Edit, "draw_tool_marker"),
+                            Triple(DrawCanvasTool.PAN, Icons.Rounded.OpenWith, "draw_pan_toggle")
                         )
-                        DrawZoomChip(
-                            label = "${(drawState.zoom * 100).roundToInt()}%",
-                            index = 1,
-                            count = 3,
-                            panelColor = panelSurfaceColor,
-                            borderColor = borderStrokeColor,
-                            testTag = "draw_zoom_reset",
-                            onClick = { viewModel.adjustDrawZoom(1f, reset = true) }
-                        )
-                        DrawZoomChip(
-                            label = "+",
-                            index = 2,
-                            count = 3,
-                            panelColor = panelSurfaceColor,
-                            borderColor = borderStrokeColor,
-                            testTag = "draw_zoom_in",
-                            onClick = { viewModel.adjustDrawZoom(1.22f) }
-                        )
+                        toolItems.forEachIndexed { idx, (tool, icon, tag) ->
+                            val checked = drawState.activeTool == tool
+                            val shapes = when (idx) {
+                                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                toolItems.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                            }
+                            ToggleButton(
+                                checked = checked,
+                                onCheckedChange = { viewModel.setDrawTool(tool) },
+                                shapes = shapes,
+                                colors = ToggleButtonDefaults.toggleButtonColors(
+                                    containerColor = Color.Transparent,
+                                    contentColor = colorScheme.onSurfaceVariant,
+                                    checkedContainerColor = colorScheme.secondaryContainer,
+                                    checkedContentColor = colorScheme.onSecondaryContainer
+                                ),
+                                contentPadding = PaddingValues(horizontal = if (isNarrowWidth) 4.dp else 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 36.dp)
+                                    .m3SpringPress()
+                                    .testTag(tag)
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = "${tool.label} tool",
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(if (isNarrowWidth) 3.dp else 4.dp))
+                                Text(
+                                    text = tool.label,
+                                    style = if (checked) MaterialTheme.typography.labelMediumEmphasized else MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
 
-                FilledTonalIconButton(
-                    onClick = { viewModel.toggleFocusMode() },
-                    shapes = IconButtonDefaults.shapes(),
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = panelSurfaceColor,
-                        contentColor = colorScheme.onSurface
-                    ),
-                    modifier = Modifier
-                        .size(40.dp)
-                        .m3SpringPress()
-                        .testTag("draw_focus_toggle")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Fullscreen,
-                        contentDescription = "Enter full-screen focus mode",
-                        modifier = Modifier.size(18.dp)
-                    )
+                // Compact Zoom + Pattern Info + Focus M3 Expressive Grouped Menu
+                Box(modifier = Modifier.testTag("draw_view_menu_anchor")) {
+                    Surface(
+                        color = panelSurfaceColor,
+                        contentColor = if (isSingleStrokeSikku) alignedEmerald else colorScheme.onSurface,
+                        shape = CircleShape,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isSingleStrokeSikku) alignedEmerald.copy(alpha = 0.6f) else borderStrokeColor
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 38.dp)
+                            .clip(CircleShape)
+                            .clickable { viewMenuExpanded = true }
+                            .testTag("draw_zoom_reset")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.padding(horizontal = if (isNarrowWidth) 8.dp else 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "${(drawState.zoom * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = RobotoMonoFontFamily,
+                                maxLines = 1
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "View, zoom, and pattern options",
+                                modifier = Modifier
+                                    .size(15.dp)
+                                    .graphicsLayer { rotationZ = viewChevronRotation }
+                            )
+                        }
+                    }
+
+                    DropdownMenuPopup(
+                        expanded = viewMenuExpanded,
+                        onDismissRequest = { viewMenuExpanded = false }
+                    ) {
+                        // Group 0: Zoom Controls
+                        DropdownMenuGroup(
+                            shapes = MenuDefaults.groupShape(index = 0, count = 2),
+                            containerColor = MenuDefaults.groupStandardContainerColor
+                        ) {
+                            ExpressiveMenuGroupHeader("Zoom")
+                            ExpressiveActionMenuItem(
+                                title = "Zoom In",
+                                supportingText = "Magnify canvas (+22%)",
+                                index = 0,
+                                count = 3,
+                                leadingIcon = Icons.Rounded.AddCircleOutline,
+                                onClick = { viewModel.adjustDrawZoom(1.22f) },
+                                modifier = Modifier.testTag("draw_zoom_in")
+                            )
+                            ExpressiveActionMenuItem(
+                                title = "Reset Zoom",
+                                supportingText = "Fit Kolam to 100%",
+                                index = 1,
+                                count = 3,
+                                leadingIcon = Icons.Rounded.Refresh,
+                                onClick = {
+                                    viewMenuExpanded = false
+                                    viewModel.adjustDrawZoom(1f, reset = true)
+                                }
+                            )
+                            ExpressiveActionMenuItem(
+                                title = "Zoom Out",
+                                supportingText = "Shrink view (−18%)",
+                                index = 2,
+                                count = 3,
+                                leadingIcon = Icons.Rounded.RemoveCircleOutline,
+                                onClick = { viewModel.adjustDrawZoom(0.82f) },
+                                modifier = Modifier.testTag("draw_zoom_out")
+                            )
+                        }
+
+                        Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+
+                        // Group 1: Pattern Info, Theme & Focus
+                        DropdownMenuGroup(
+                            shapes = MenuDefaults.groupShape(index = 1, count = 2),
+                            containerColor = MenuDefaults.groupStandardContainerColor
+                        ) {
+                            ExpressiveMenuGroupHeader("Studio & Canvas")
+                            ExpressiveActionMenuItem(
+                                title = "Edit Dot Grid (${design.dots.size} Pulli)",
+                                supportingText = patternSummary,
+                                index = 0,
+                                count = 4,
+                                leadingIcon = Icons.Rounded.GridOn,
+                                onClick = {
+                                    viewMenuExpanded = false
+                                    viewModel.setShowDotsSheet(true)
+                                },
+                                modifier = Modifier.testTag("draw_top_pattern_info")
+                            )
+                            ExpressiveActionMenuItem(
+                                title = "Full-Screen Focus",
+                                supportingText = "Hide panels while drawing",
+                                index = 1,
+                                count = 4,
+                                leadingIcon = Icons.Rounded.Fullscreen,
+                                onClick = {
+                                    viewMenuExpanded = false
+                                    viewModel.toggleFocusMode()
+                                },
+                                modifier = Modifier.testTag("draw_focus_toggle")
+                            )
+                            ExpressiveActionMenuItem(
+                                title = "Theme & Platter",
+                                supportingText = "Colors, glass & background",
+                                index = 2,
+                                count = 4,
+                                leadingIcon = Icons.Rounded.Contrast,
+                                onClick = {
+                                    viewMenuExpanded = false
+                                    viewModel.setShowLookAndFeelSheet(true)
+                                }
+                            )
+                            ExpressiveActionMenuItem(
+                                title = "Studio Settings",
+                                supportingText = "Grid, brush & app options",
+                                index = 3,
+                                count = 4,
+                                leadingIcon = Icons.Rounded.Settings,
+                                onClick = {
+                                    viewMenuExpanded = false
+                                    viewModel.setShowSettingsSheet(true)
+                                }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -642,7 +704,9 @@ fun DrawScreen(
             }
 
             val visibleAlignedAxis = if (settings.symmetryGuides) alignedAxis else null
-            if (visibleAlignedAxis != null || drawState.panMode || drawState.activeTool == DrawCanvasTool.MARKER) {
+            val showMarkerStatusPill = drawState.activeTool == DrawCanvasTool.MARKER &&
+                (drawState.markerEraserActive || design.hideAutoWeave)
+            if (visibleAlignedAxis != null || drawState.panMode || showMarkerStatusPill) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -659,10 +723,10 @@ fun DrawScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = alignedEmerald,
                                 maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
-                    } else if (drawState.activeTool == DrawCanvasTool.MARKER) {
+                    } else if (showMarkerStatusPill) {
                         val isErasing = drawState.markerEraserActive
                         Surface(
                             color = if (isErasing) colorScheme.errorContainer.copy(alpha = 0.94f) else colorScheme.secondaryContainer.copy(alpha = 0.92f),
@@ -670,15 +734,11 @@ fun DrawScreen(
                             border = BorderStroke(1.dp, if (isErasing) colorScheme.error.copy(alpha = 0.5f) else borderStrokeColor)
                         ) {
                             Text(
-                                text = when {
-                                    isErasing -> "Eraser · Tap or drag strokes to erase"
-                                    design.hideAutoWeave -> "Marker Pen · Dots Only"
-                                    else -> "Marker Pen · Draw freely around dots"
-                                },
+                                text = if (isErasing) "Eraser · Tap or drag strokes" else "Marker · Dots Only",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isErasing) colorScheme.onErrorContainer else colorScheme.onSecondaryContainer,
                                 maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     } else if (drawState.panMode) {
@@ -694,7 +754,7 @@ fun DrawScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colorScheme.onPrimaryContainer,
                                 maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
@@ -710,6 +770,7 @@ fun DrawScreen(
             exit = M3Motion.panelExit(motionScheme, Alignment.Top),
             modifier = Modifier
                 .align(Alignment.TopEnd)
+                .statusBarsPadding()
                 .padding(topBarInsetPadding)
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
@@ -794,71 +855,19 @@ fun DrawScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxWidth()
+                .onSizeChanged { size ->
+                    measuredBottomOverlayPx = size.height
+                }
                 .navigationBarsPadding()
                 .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                 .padding(bottomNavInsetPadding)
                 .imePadding()
-                .padding(horizontal = 10.dp, vertical = if (isCompactHeight) 4.dp else 6.dp)
+                .padding(horizontal = if (isNarrowWidth) 8.dp else 10.dp, vertical = if (isCompactHeight) 4.dp else 6.dp)
         ) {
-            if (!isCompactHeight) {
-            Box(
-                modifier = Modifier
-                    .widthIn(max = 640.dp)
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp, start = 4.dp, end = 4.dp)
-            ) {
-                Surface(
-                    color = panelSurfaceColor,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, borderStrokeColor),
-                    shadowElevation = if (transparentTheme) 2.dp else 4.dp,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .clip(CircleShape)
-                        .clickable { viewModel.setShowShareSheet(true) }
-                        .testTag("draw_export_button")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Share,
-                            contentDescription = "Export or share current Kolam",
-                            tint = colorScheme.primary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Text(
-                            text = "Export",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colorScheme.onSurface
-                        )
-                    }
-                }
-
-                FloatingActionButton(
-                    onClick = { viewModel.playActiveDesignInLearn() },
-                    containerColor = colorScheme.primary,
-                    contentColor = colorScheme.onPrimary,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .size(52.dp)
-                        .testTag("draw_quick_play_fab")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Play current Kolam in Learn mode",
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
-            }
-            }
-
             var dragAccumulator by remember { mutableFloatStateOf(0f) }
             Surface(
                 color = panelSurfaceColor,
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(28.dp),
                 border = BorderStroke(1.dp, borderStrokeColor),
                 tonalElevation = if (transparentTheme) 0.dp else 4.dp,
                 shadowElevation = if (transparentTheme) 2.dp else 6.dp,
@@ -866,7 +875,7 @@ fun DrawScreen(
                     .widthIn(max = if (isCompactHeight) 740.dp else 640.dp)
                     .fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(horizontal = if (isCompactHeight) 10.dp else 14.dp, vertical = if (isCompactHeight) 5.dp else 8.dp)) {
+                Column(modifier = Modifier.padding(horizontal = if (isCompactHeight) 10.dp else 12.dp, vertical = if (isCompactHeight) 4.dp else 6.dp)) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -887,128 +896,203 @@ fun DrawScreen(
                                     }
                                 )
                             }
-                            .padding(vertical = 4.dp)
+                            .padding(vertical = 3.dp)
                             .testTag("draw_sheet_drag_handle")
                     ) {
                         Box(
                             modifier = Modifier
-                                .width(36.dp)
-                                .height(4.dp)
+                                .width(34.dp)
+                                .height(3.5.dp)
                                 .clip(CircleShape)
                                 .background(colorScheme.onSurfaceVariant.copy(alpha = 0.42f))
                         )
                     }
 
+                    val dockIconSize = if (isNarrowWidth) 36.dp else 40.dp
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (isNarrowWidth) 4.dp else 6.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 2.dp)
                     ) {
-                        val pingalaStr = PrastaramEngine.formatBigIntCompact(geometry.pingalaIndex)
+                        // Primary Quick-Play in Learn (Stitch 16.dp amber squircle) + Undo / Redo on the left
                         Surface(
-                            color = colorScheme.secondaryContainer.copy(alpha = 0.85f),
-                            shape = MaterialTheme.shapes.medium,
+                            onClick = { viewModel.playActiveDesignInLearn() },
+                            color = colorScheme.primary,
+                            contentColor = colorScheme.onPrimary,
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
-                                .weight(1f)
-                                .clip(MaterialTheme.shapes.medium)
-                                .clickable { viewModel.setShowDotsSheet(true) }
-                                .testTag("draw_muggula_badge")
+                                .size(dockIconSize)
+                                .m3SpringPress()
+                                .testTag("draw_quick_play_fab")
                         ) {
-                            Text(
-                                text = "Muggula #$pingalaStr · ${design.dots.size} Pulli",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colorScheme.onSecondaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                            )
-                        }
-
-                        if (isCompactHeight) {
-                            FilledTonalIconButton(
-                                onClick = { viewModel.setShowShareSheet(true) },
-                                shapes = IconButtonDefaults.shapes(),
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = chipSurfaceColor,
-                                    contentColor = colorScheme.primary
-                                ),
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .m3SpringPress()
-                                    .testTag("draw_export_button")
-                            ) {
-                                Icon(Icons.Rounded.Share, contentDescription = "Export or share current Kolam", modifier = Modifier.size(17.dp))
-                            }
-                            FilledTonalIconButton(
-                                onClick = { viewModel.playActiveDesignInLearn() },
-                                shapes = IconButtonDefaults.shapes(),
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = colorScheme.primary,
-                                    contentColor = colorScheme.onPrimary
-                                ),
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .m3SpringPress()
-                                    .testTag("draw_quick_play_fab")
-                            ) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Play current Kolam in Learn mode", modifier = Modifier.size(19.dp))
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Play current Kolam in Learn mode", modifier = Modifier.size(20.dp))
                             }
                         }
 
-                        FilledTonalIconButton(
+                        Surface(
                             onClick = { viewModel.undo() },
                             enabled = drawState.canUndo,
-                            shapes = IconButtonDefaults.shapes(),
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = chipSurfaceColor,
-                                contentColor = colorScheme.onSurface
-                            ),
+                            color = colorScheme.surfaceContainer,
+                            contentColor = if (drawState.canUndo) colorScheme.onSurface else colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, borderStrokeColor),
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(dockIconSize)
                                 .m3SpringPress(enabled = drawState.canUndo)
                                 .testTag("draw_undo_button")
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo", modifier = Modifier.size(18.dp))
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo", modifier = Modifier.size(18.dp))
+                            }
                         }
 
-                        FilledTonalIconButton(
+                        Surface(
                             onClick = { viewModel.redo() },
                             enabled = drawState.canRedo,
-                            shapes = IconButtonDefaults.shapes(),
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = chipSurfaceColor,
-                                contentColor = colorScheme.onSurface
-                            ),
+                            color = colorScheme.surfaceContainer,
+                            contentColor = if (drawState.canRedo) colorScheme.onSurface else colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, borderStrokeColor),
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(dockIconSize)
                                 .m3SpringPress(enabled = drawState.canRedo)
                                 .testTag("draw_redo_button")
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "Redo", modifier = Modifier.size(18.dp))
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "Redo", modifier = Modifier.size(18.dp))
+                            }
                         }
 
-                        FilledTonalButton(
-                            onClick = { showSaveDialog = true },
-                            shapes = ButtonDefaults.shapes(),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier
-                                .height(38.dp)
-                                .m3SpringPress()
-                                .testTag("draw_save_button")
-                        ) {
-                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("Save", style = MaterialTheme.typography.labelMediumEmphasized, maxLines = 1)
+                        Spacer(Modifier.weight(1f))
+
+                        // M3 Expressive SplitButtonLayout: Save | Grouped Menu (Export, Dot Grid, Focus)
+                        var saveMenuExpanded by remember { mutableStateOf(false) }
+                        val saveChevronRot by animateFloatAsState(
+                            targetValue = if (saveMenuExpanded) 180f else 0f,
+                            animationSpec = motionScheme.fastSpatialSpec(),
+                            label = "draw_save_split_chevron"
+                        )
+                        val pingalaStr = PrastaramEngine.formatBigIntCompact(geometry.pingalaIndex)
+                        Box(modifier = Modifier.testTag("draw_save_split_anchor")) {
+                            SplitButtonLayout(
+                                leadingButton = {
+                                    SplitButtonDefaults.LeadingButton(
+                                        onClick = { showSaveDialog = true },
+                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = colorScheme.secondaryContainer,
+                                            contentColor = colorScheme.onSecondaryContainer
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = if (isNarrowWidth) 9.dp else 12.dp, vertical = 0.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = dockIconSize)
+                                            .testTag("draw_save_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(if (isNarrowWidth) 4.dp else 5.dp))
+                                        Text("Save", style = MaterialTheme.typography.labelMediumEmphasized, maxLines = 1)
+                                    }
+                                },
+                                trailingButton = {
+                                    SplitButtonDefaults.TrailingButton(
+                                        checked = saveMenuExpanded,
+                                        onCheckedChange = { saveMenuExpanded = it },
+                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = colorScheme.secondaryContainer,
+                                            contentColor = colorScheme.onSecondaryContainer
+                                        ),
+                                        modifier = Modifier
+                                            .heightIn(min = dockIconSize)
+                                            .testTag("draw_save_more_menu")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = "Export, dots, and canvas actions",
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .graphicsLayer { rotationZ = saveChevronRot }
+                                        )
+                                    }
+                                }
+                            )
+
+                            DropdownMenuPopup(
+                                expanded = saveMenuExpanded,
+                                onDismissRequest = { saveMenuExpanded = false }
+                            ) {
+                                // Group 0: Export & Dot Grid
+                                DropdownMenuGroup(
+                                    shapes = MenuDefaults.groupShape(index = 0, count = 2),
+                                    containerColor = MenuDefaults.groupStandardContainerColor
+                                ) {
+                                    ExpressiveMenuGroupHeader("Share & Grid")
+                                    ExpressiveActionMenuItem(
+                                        title = "Export / Share Kolam",
+                                        supportingText = "PNG, SVG or animated video",
+                                        index = 0,
+                                        count = 2,
+                                        leadingIcon = Icons.Rounded.Share,
+                                        onClick = {
+                                            saveMenuExpanded = false
+                                            viewModel.setShowShareSheet(true)
+                                        },
+                                        modifier = Modifier.testTag("draw_export_button")
+                                    )
+                                    ExpressiveActionMenuItem(
+                                        title = "Muggula #$pingalaStr",
+                                        supportingText = "${design.dots.size} Pulli · Tap to edit dots",
+                                        index = 1,
+                                        count = 2,
+                                        leadingIcon = Icons.Rounded.GridOn,
+                                        onClick = {
+                                            saveMenuExpanded = false
+                                            viewModel.setShowDotsSheet(true)
+                                        },
+                                        modifier = Modifier.testTag("draw_muggula_badge")
+                                    )
+                                }
+
+                                Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+
+                                // Group 1: Canvas Options
+                                DropdownMenuGroup(
+                                    shapes = MenuDefaults.groupShape(index = 1, count = 2),
+                                    containerColor = MenuDefaults.groupStandardContainerColor
+                                ) {
+                                    ExpressiveMenuGroupHeader("Canvas Options")
+                                    ExpressiveCheckableMenuItem(
+                                        checked = drawState.gridVisible,
+                                        onCheckedChange = { viewModel.toggleGridVisible() },
+                                        title = "Guide Grid",
+                                        supportingText = "Show dot alignment lines",
+                                        index = 0,
+                                        count = 2,
+                                        leadingIcon = Icons.Rounded.VisibilityOff,
+                                        checkedLeadingIcon = Icons.Rounded.Visibility
+                                    )
+                                    ExpressiveActionMenuItem(
+                                        title = "Full-Screen Focus",
+                                        supportingText = "Hide panels while drawing",
+                                        index = 1,
+                                        count = 2,
+                                        leadingIcon = Icons.Rounded.Fullscreen,
+                                        onClick = {
+                                            saveMenuExpanded = false
+                                            viewModel.toggleFocusMode()
+                                        }
+                                    )
+                                }
+                            }
                         }
 
                         FilledTonalIconButton(
                             onClick = { viewModel.toggleToolbarExpanded() },
                             shapes = IconButtonDefaults.shapes(),
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = chipSurfaceColor,
-                                contentColor = colorScheme.onSurfaceVariant
+                                containerColor = if (drawState.toolbarExpanded) colorScheme.primaryContainer else chipSurfaceColor,
+                                contentColor = if (drawState.toolbarExpanded) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant
                             ),
                             modifier = Modifier
                                 .size(38.dp)
@@ -1023,31 +1107,16 @@ fun DrawScreen(
                         }
                     }
 
+                    // Upgraded Freehand Ink Marker Studio (Perfect-Freehand tapered ribbons + 1€ stabilizer)
                     AnimatedVisibility(
-                        visible = drawState.activeTool == DrawCanvasTool.MARKER,
+                        visible = drawState.activeTool == DrawCanvasTool.MARKER && !drawState.toolbarExpanded,
                         enter = M3Motion.panelEnter(motionScheme, Alignment.Bottom),
                         exit = M3Motion.panelExit(motionScheme, Alignment.Bottom)
                     ) {
                         var markerMenuExpanded by remember { mutableStateOf(false) }
-                        val markerChevronRotation by animateFloatAsState(
-                            targetValue = if (markerMenuExpanded) 180f else 0f,
-                            animationSpec = motionScheme.fastSpatialSpec(),
-                            label = "marker_split_chevron_rot"
-                        )
-                        val splitButtonColors = if (drawState.markerEraserActive) {
-                            ButtonDefaults.buttonColors(
-                                containerColor = colorScheme.errorContainer,
-                                contentColor = colorScheme.onErrorContainer
-                            )
-                        } else {
-                            ButtonDefaults.buttonColors(
-                                containerColor = colorScheme.primaryContainer,
-                                contentColor = colorScheme.onPrimaryContainer
-                            )
-                        }
 
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .then(
@@ -1059,348 +1128,160 @@ fun DrawScreen(
                                         Modifier
                                     }
                                 )
-                                .padding(top = 8.dp, bottom = 2.dp)
+                                .padding(top = 6.dp, bottom = 2.dp)
                                 .testTag("draw_marker_panel")
                         ) {
-                            Spacer(modifier = Modifier.height(2.dp))
-
-                            // Row 1: M3 Expressive SplitButtonLayout with Grouped Dropdown Menu + Marker Swatches
+                            // Row 1: Direct 1-Tap Brush Style Pills (Ink, Chalk, Nib, Glow, Eraser) + Grouped Assist Menu
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Box(modifier = Modifier.testTag("draw_marker_split_button_anchor")) {
-                                    SplitButtonLayout(
-                                        leadingButton = {
-                                            SplitButtonDefaults.LeadingButton(
-                                                onClick = { viewModel.toggleMarkerEraser() },
-                                                colors = splitButtonColors,
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                                modifier = Modifier
-                                                    .heightIn(min = 42.dp)
-                                                    .testTag("draw_marker_split_leading")
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (drawState.markerEraserActive) {
-                                                        Icons.Rounded.AutoFixOff
-                                                    } else {
-                                                        Icons.Rounded.Edit
-                                                    },
-                                                    contentDescription = if (drawState.markerEraserActive) {
-                                                        "Switch back to Marker Pen"
-                                                    } else {
-                                                        "Switch to Stroke Eraser"
-                                                    },
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(
-                                                    text = if (drawState.markerEraserActive) {
-                                                        "Eraser"
-                                                    } else {
-                                                        drawState.markerPreset.shortLabel
-                                                    },
-                                                    style = MaterialTheme.typography.labelLargeEmphasized,
-                                                    maxLines = 1
-                                                )
-                                            }
-                                        },
-                                        trailingButton = {
-                                            SplitButtonDefaults.TrailingButton(
-                                                checked = markerMenuExpanded,
-                                                onCheckedChange = { markerMenuExpanded = it },
-                                                colors = splitButtonColors,
-                                                modifier = Modifier
-                                                    .heightIn(min = 42.dp)
-                                                    .testTag("draw_marker_split_trailing")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                                    contentDescription = "Open Marker options menu",
-                                                    modifier = Modifier
-                                                        .size(SplitButtonDefaults.TrailingIconSize)
-                                                        .graphicsLayer { rotationZ = markerChevronRotation }
-                                                )
-                                            }
-                                        },
-                                        modifier = Modifier.testTag("draw_marker_split_button")
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .horizontalScroll(rememberScrollState())
+                                ) {
+                                    MarkerBrushStyle.entries.forEach { style ->
+                                        val selected = !drawState.markerEraserActive && drawState.markerBrushStyle == style
+                                        val styleIcon = when (style) {
+                                            MarkerBrushStyle.INK -> Icons.Rounded.Edit
+                                            MarkerBrushStyle.CHALK -> Icons.Rounded.Grain
+                                            MarkerBrushStyle.CALLIGRAPHY -> Icons.Rounded.Brush
+                                            MarkerBrushStyle.HIGHLIGHTER -> Icons.Rounded.AutoAwesome
+                                        }
+                                        DrawFilterChip(
+                                            label = style.shortLabel,
+                                            selected = selected,
+                                            icon = styleIcon,
+                                            transparentTheme = transparentTheme,
+                                            onClick = { viewModel.setMarkerBrushStyle(style) },
+                                            testTag = "draw_marker_style_${style.name.lowercase()}"
+                                        )
+                                    }
+                                    DrawFilterChip(
+                                        label = "Erase",
+                                        selected = drawState.markerEraserActive,
+                                        icon = Icons.Rounded.AutoFixOff,
+                                        transparentTheme = transparentTheme,
+                                        onClick = { viewModel.toggleMarkerEraser() },
+                                        testTag = "draw_marker_erase_mode"
                                     )
+                                }
+
+                                Box(modifier = Modifier.testTag("draw_marker_split_button_anchor")) {
+                                    FilledTonalIconButton(
+                                        onClick = { markerMenuExpanded = !markerMenuExpanded },
+                                        shapes = IconButtonDefaults.shapes(),
+                                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                            containerColor = if (markerMenuExpanded) colorScheme.primaryContainer else chipSurfaceColor,
+                                            contentColor = if (markerMenuExpanded) colorScheme.onPrimaryContainer else colorScheme.onSurface
+                                        ),
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .testTag("draw_marker_split_trailing")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Tune,
+                                            contentDescription = "Open Marker assist options",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
 
                                     DropdownMenuPopup(
                                         expanded = markerMenuExpanded,
                                         onDismissRequest = { markerMenuExpanded = false }
                                     ) {
-                                        // Group 0: Marker Tip Presets & Eraser
+                                        // Group 0: Precision Ink Engine & Smart Assist
                                         DropdownMenuGroup(
-                                            shapes = MenuDefaults.groupShape(index = 0, count = 3)
+                                            shapes = MenuDefaults.groupShape(index = 0, count = 2),
+                                            containerColor = MenuDefaults.groupStandardContainerColor
                                         ) {
-                                            MarkerTipPreset.entries.forEach { preset ->
-                                                val isPresetSelected = !drawState.markerEraserActive &&
-                                                    drawState.markerPreset == preset
-                                                DropdownMenuItem(
-                                                    text = {
-                                                        Column {
-                                                            Text(
-                                                                text = preset.label,
-                                                                style = if (isPresetSelected) {
-                                                                    MaterialTheme.typography.labelLargeEmphasized
-                                                                } else {
-                                                                    MaterialTheme.typography.labelLarge
-                                                                }
-                                                            )
-                                                            Text(
-                                                                text = preset.description,
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = colorScheme.onSurfaceVariant
-                                                            )
-                                                        }
-                                                    },
-                                                    leadingIcon = {
-                                                        Icon(
-                                                            imageVector = when (preset) {
-                                                                MarkerTipPreset.FINE -> Icons.Rounded.Edit
-                                                                MarkerTipPreset.CHALK -> Icons.Rounded.Grain
-                                                                MarkerTipPreset.BOLD -> Icons.Rounded.Brush
-                                                            },
-                                                            contentDescription = null,
-                                                            tint = if (isPresetSelected) colorScheme.primary else colorScheme.onSurfaceVariant
-                                                        )
-                                                    },
-                                                    trailingIcon = if (isPresetSelected) {
-                                                        {
-                                                            Icon(
-                                                                imageVector = Icons.Rounded.Check,
-                                                                contentDescription = "${preset.label} active",
-                                                                tint = colorScheme.primary,
-                                                                modifier = Modifier.size(18.dp)
-                                                            )
-                                                        }
-                                                    } else {
-                                                        null
-                                                    },
-                                                    onClick = {
-                                                        markerMenuExpanded = false
-                                                        viewModel.selectMarkerPreset(preset)
-                                                    },
-                                                    modifier = Modifier.testTag("draw_marker_preset_${preset.name.lowercase()}")
-                                                )
-                                            }
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        text = "Stroke Eraser",
-                                                        color = if (drawState.markerEraserActive) colorScheme.error else colorScheme.onSurface,
-                                                        style = if (drawState.markerEraserActive) {
-                                                            MaterialTheme.typography.labelLargeEmphasized
-                                                        } else {
-                                                            MaterialTheme.typography.labelLarge
-                                                        }
-                                                    )
-                                                },
-                                                leadingIcon = {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.AutoFixOff,
-                                                        contentDescription = null,
-                                                        tint = if (drawState.markerEraserActive) colorScheme.error else colorScheme.onSurfaceVariant
-                                                    )
-                                                },
-                                                trailingIcon = if (drawState.markerEraserActive) {
-                                                    {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Check,
-                                                            contentDescription = "Stroke Eraser active",
-                                                            tint = colorScheme.error,
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    }
-                                                } else {
-                                                    null
-                                                },
-                                                onClick = {
-                                                    markerMenuExpanded = false
-                                                    viewModel.setMarkerEraserActive(true)
-                                                },
-                                                modifier = Modifier.testTag("draw_marker_erase_mode")
+                                            ExpressiveMenuGroupHeader("Ink Engine & Assist")
+                                            ExpressiveCheckableMenuItem(
+                                                checked = drawState.markerStabilizerEnabled,
+                                                onCheckedChange = { viewModel.toggleMarkerStabilizer() },
+                                                title = "1€ Ink Stabilizer",
+                                                supportingText = "Smooths slow-hand wobble",
+                                                index = 0,
+                                                count = 5,
+                                                leadingIcon = Icons.Rounded.AutoFixHigh,
+                                                modifier = Modifier.testTag("draw_marker_stabilizer_toggle")
                                             )
-                                        }
-
-                                        Spacer(Modifier.height(MenuDefaults.GroupSpacing))
-
-                                        // Group 1: Smart Marker Behavior & Symmetry
-                                        DropdownMenuGroup(
-                                            shapes = MenuDefaults.groupShape(index = 1, count = 3)
-                                        ) {
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        text = "Auto-Close Loops",
-                                                        style = MaterialTheme.typography.labelLarge
-                                                    )
-                                                },
-                                                leadingIcon = {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.TripOrigin,
-                                                        contentDescription = null,
-                                                        tint = if (drawState.smartLoopCloseEnabled) colorScheme.primary else colorScheme.onSurfaceVariant
-                                                    )
-                                                },
-                                                trailingIcon = if (drawState.smartLoopCloseEnabled) {
-                                                    {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Check,
-                                                            contentDescription = "Auto-Close enabled",
-                                                            tint = colorScheme.primary,
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    }
-                                                } else {
-                                                    null
-                                                },
-                                                onClick = {
-                                                    viewModel.toggleSmartLoopClose()
-                                                },
+                                            ExpressiveCheckableMenuItem(
+                                                checked = drawState.smartLoopCloseEnabled,
+                                                onCheckedChange = { viewModel.toggleSmartLoopClose() },
+                                                title = "Auto-Close Loops",
+                                                supportingText = "Snap near start point",
+                                                index = 1,
+                                                count = 5,
+                                                leadingIcon = Icons.Rounded.TripOrigin,
                                                 modifier = Modifier.testTag("draw_marker_auto_close")
                                             )
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        text = "Mirror Strokes (${drawState.axisMode.label})",
-                                                        style = MaterialTheme.typography.labelLarge
-                                                    )
-                                                },
-                                                leadingIcon = {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Flip,
-                                                        contentDescription = null,
-                                                        tint = if (drawState.markerMirrorEnabled) colorScheme.primary else colorScheme.onSurfaceVariant
-                                                    )
-                                                },
-                                                trailingIcon = if (drawState.markerMirrorEnabled) {
-                                                    {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Check,
-                                                            contentDescription = "Mirror Strokes enabled",
-                                                            tint = colorScheme.primary,
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    }
-                                                } else {
-                                                    null
-                                                },
-                                                onClick = {
-                                                    viewModel.toggleMarkerMirrorEnabled()
-                                                },
+                                            ExpressiveCheckableMenuItem(
+                                                checked = drawState.markerMirrorEnabled,
+                                                onCheckedChange = { viewModel.toggleMarkerMirrorEnabled() },
+                                                title = "Mirror Strokes",
+                                                supportingText = "Axis · ${drawState.axisMode.label}",
+                                                index = 2,
+                                                count = 5,
+                                                leadingIcon = Icons.Rounded.Flip,
                                                 modifier = Modifier.testTag("draw_marker_mirror_toggle")
                                             )
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        text = "Weave Around Dots",
-                                                        style = MaterialTheme.typography.labelLarge
-                                                    )
-                                                },
-                                                leadingIcon = {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Adjust,
-                                                        contentDescription = null,
-                                                        tint = if (drawState.markerDotClearanceEnabled) colorScheme.primary else colorScheme.onSurfaceVariant
-                                                    )
-                                                },
-                                                trailingIcon = if (drawState.markerDotClearanceEnabled) {
-                                                    {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Check,
-                                                            contentDescription = "Weave Around Dots enabled",
-                                                            tint = colorScheme.primary,
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    }
-                                                } else {
-                                                    null
-                                                },
-                                                onClick = {
-                                                    viewModel.toggleMarkerDotClearanceEnabled()
-                                                },
+                                            ExpressiveCheckableMenuItem(
+                                                checked = drawState.markerDotClearanceEnabled,
+                                                onCheckedChange = { viewModel.toggleMarkerDotClearanceEnabled() },
+                                                title = "Weave Around Dots",
+                                                supportingText = "Keep ink clear of Pulli",
+                                                index = 3,
+                                                count = 5,
+                                                leadingIcon = Icons.Rounded.Adjust,
                                                 modifier = Modifier.testTag("draw_marker_dot_clearance_toggle")
                                             )
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        text = "Dots Only (Hide Weave)",
-                                                        style = MaterialTheme.typography.labelLarge
-                                                    )
-                                                },
-                                                leadingIcon = {
-                                                    Icon(
-                                                        imageVector = if (design.hideAutoWeave) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                                        contentDescription = null,
-                                                        tint = if (design.hideAutoWeave) colorScheme.primary else colorScheme.onSurfaceVariant
-                                                    )
-                                                },
-                                                trailingIcon = if (design.hideAutoWeave) {
-                                                    {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Check,
-                                                            contentDescription = "Dots Only enabled",
-                                                            tint = colorScheme.primary,
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    }
-                                                } else {
-                                                    null
-                                                },
-                                                onClick = {
-                                                    viewModel.toggleHideAutoWeave()
-                                                },
+                                            ExpressiveCheckableMenuItem(
+                                                checked = design.hideAutoWeave,
+                                                onCheckedChange = { viewModel.toggleHideAutoWeave() },
+                                                title = "Dots Only",
+                                                supportingText = "Hide auto-woven lines",
+                                                index = 4,
+                                                count = 5,
+                                                leadingIcon = Icons.Rounded.Visibility,
+                                                checkedLeadingIcon = Icons.Rounded.VisibilityOff,
                                                 modifier = Modifier.testTag("draw_marker_dots_only")
                                             )
                                         }
 
                                         Spacer(Modifier.height(MenuDefaults.GroupSpacing))
 
-                                        // Group 2: Stroke History Actions
+                                        // Group 1: Stroke History Actions
                                         DropdownMenuGroup(
-                                            shapes = MenuDefaults.groupShape(index = 2, count = 3)
+                                            shapes = MenuDefaults.groupShape(index = 1, count = 2),
+                                            containerColor = MenuDefaults.groupStandardContainerColor
                                         ) {
-                                            DropdownMenuItem(
-                                                text = { Text("Undo Last Stroke") },
+                                            ExpressiveMenuGroupHeader("Stroke Actions")
+                                            ExpressiveActionMenuItem(
+                                                title = "Undo Last Stroke",
+                                                supportingText = "Remove latest ink stroke",
+                                                index = 0,
+                                                count = 2,
                                                 enabled = design.resolvedMarkerStrokes.isNotEmpty(),
-                                                leadingIcon = {
-                                                    Icon(
-                                                        imageVector = Icons.AutoMirrored.Rounded.Undo,
-                                                        contentDescription = null
-                                                    )
-                                                },
+                                                leadingIcon = Icons.AutoMirrored.Rounded.Undo,
                                                 onClick = {
                                                     markerMenuExpanded = false
                                                     viewModel.undoLastMarkerStroke()
                                                 },
                                                 modifier = Modifier.testTag("draw_marker_undo")
                                             )
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        text = "Clear All Marker",
-                                                        color = if (design.resolvedMarkerStrokes.isNotEmpty() || design.hideAutoWeave) {
-                                                            colorScheme.error
-                                                        } else {
-                                                            colorScheme.onSurface.copy(alpha = 0.38f)
-                                                        }
-                                                    )
-                                                },
+                                            ExpressiveActionMenuItem(
+                                                title = "Clear All Marker",
+                                                supportingText = "Reset all freehand ink",
+                                                index = 1,
+                                                count = 2,
                                                 enabled = design.resolvedMarkerStrokes.isNotEmpty() || design.hideAutoWeave,
-                                                leadingIcon = {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.DeleteSweep,
-                                                        contentDescription = null,
-                                                        tint = if (design.resolvedMarkerStrokes.isNotEmpty() || design.hideAutoWeave) {
-                                                            colorScheme.error
-                                                        } else {
-                                                            colorScheme.onSurface.copy(alpha = 0.38f)
-                                                        }
-                                                    )
-                                                },
+                                                leadingIcon = Icons.Rounded.DeleteSweep,
+                                                isDestructive = true,
                                                 onClick = {
                                                     markerMenuExpanded = false
                                                     viewModel.clearMarkerStrokes()
@@ -1410,10 +1291,17 @@ fun DrawScreen(
                                         }
                                     }
                                 }
+                            }
 
+                            // Row 2: Rich Color Swatches + Quick Opacity Cycle Pill
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .horizontalScroll(rememberScrollState())
@@ -1425,7 +1313,7 @@ fun DrawScreen(
                                         Box(
                                             contentAlignment = Alignment.Center,
                                             modifier = Modifier
-                                                .size(40.dp)
+                                                .size(36.dp)
                                                 .clip(CircleShape)
                                                 .clickable { viewModel.setMarkerColorHex(swatch.hex) }
                                                 .testTag("draw_marker_color_${swatch.name.lowercase().replace(" ", "_")}")
@@ -1433,11 +1321,11 @@ fun DrawScreen(
                                             Box(
                                                 contentAlignment = Alignment.Center,
                                                 modifier = Modifier
-                                                    .size(30.dp)
+                                                    .size(26.dp)
                                                     .clip(CircleShape)
                                                     .background(swatch.color)
                                                     .border(
-                                                        width = if (selected) 2.5.dp else 1.2.dp,
+                                                        width = if (selected) 2.4.dp else 1.1.dp,
                                                         color = if (selected) colorScheme.primary else colorScheme.outline.copy(alpha = 0.55f),
                                                         shape = CircleShape
                                                     )
@@ -1447,16 +1335,41 @@ fun DrawScreen(
                                                         imageVector = Icons.Rounded.Check,
                                                         contentDescription = "${swatch.name} selected",
                                                         tint = checkTint,
-                                                        modifier = Modifier.size(15.dp)
+                                                        modifier = Modifier.size(14.dp)
                                                     )
                                                 }
                                             }
                                         }
                                     }
                                 }
+
+                                // Quick Opacity Cycle Pill (100% -> 75% -> 50%)
+                                val opacityPct = (drawState.markerOpacity * 100f).roundToInt()
+                                Surface(
+                                    onClick = {
+                                        val next = when {
+                                            drawState.markerOpacity > 0.85f -> 0.72f
+                                            drawState.markerOpacity > 0.60f -> 0.48f
+                                            else -> 1.0f
+                                        }
+                                        viewModel.setMarkerOpacity(next)
+                                    },
+                                    color = chipSurfaceColor,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, borderStrokeColor),
+                                    modifier = Modifier.testTag("draw_marker_opacity_pill")
+                                ) {
+                                    Text(
+                                        text = "${opacityPct}%",
+                                        style = MaterialTheme.typography.labelSmallEmphasized,
+                                        fontFamily = RobotoMonoFontFamily,
+                                        color = colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                    )
+                                }
                             }
 
-                            // Row 2: Precision Stroke Slider + Live Mode Badges + Quick Undo
+                            // Row 3: Live Brush Size Slider + Active Assist Chips + Quick Undo
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1464,7 +1377,7 @@ fun DrawScreen(
                             ) {
                                 if (drawState.markerEraserActive) {
                                     Surface(
-                                        color = colorScheme.errorContainer.copy(alpha = 0.7f),
+                                        color = colorScheme.errorContainer.copy(alpha = 0.75f),
                                         shape = CircleShape,
                                         modifier = Modifier.weight(1f)
                                     ) {
@@ -1497,8 +1410,17 @@ fun DrawScreen(
                                         Box(
                                             modifier = Modifier
                                                 .size(previewDotSize)
-                                                .clip(CircleShape)
-                                                .background(parseHexColor(drawState.markerColorHex))
+                                                .clip(
+                                                    if (drawState.markerBrushStyle == MarkerBrushStyle.CALLIGRAPHY) {
+                                                        RoundedCornerShape(3.dp)
+                                                    } else {
+                                                        CircleShape
+                                                    }
+                                                )
+                                                .background(
+                                                    parseHexColor(drawState.markerColorHex)
+                                                        .copy(alpha = drawState.markerOpacity)
+                                                )
                                                 .border(1.dp, colorScheme.outline.copy(alpha = 0.45f), CircleShape)
                                         )
                                     }
@@ -1546,14 +1468,14 @@ fun DrawScreen(
                                             contentColor = colorScheme.onSurfaceVariant
                                         ),
                                         modifier = Modifier
-                                            .size(36.dp)
+                                            .size(34.dp)
                                             .m3SpringPress()
                                             .testTag("draw_marker_quick_undo")
                                     ) {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Rounded.Undo,
                                             contentDescription = "Undo last marker stroke",
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier.size(17.dp)
                                         )
                                     }
                                 }

@@ -3,8 +3,10 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -34,6 +36,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -42,12 +45,15 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Grid3x3
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -59,15 +65,20 @@ import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -80,9 +91,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SplitButtonDefaults
+import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -95,9 +109,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -113,6 +130,9 @@ import com.example.ui.KolamViewModel
 import com.example.ui.LearnDotCountMode
 import com.example.ui.TracePracticeUiState
 import com.example.ui.components.ExploreKolamSection
+import com.example.ui.components.ExpressiveActionMenuItem
+import com.example.ui.components.ExpressiveCheckableMenuItem
+import com.example.ui.components.ExpressiveMenuGroupHeader
 import com.example.ui.components.KolamStageCanvas
 import com.example.ui.components.computeColumnDotCounts
 import com.example.ui.components.computeRowDotCounts
@@ -204,23 +224,68 @@ fun LearnScreen(
             .fillMaxSize()
             .background(colorScheme.surface)
     ) {
+        // Subtle Stitch studio radial dot-grid backdrop (kolam-grid-bg)
+        val gridDotTint = colorScheme.onSurface.copy(alpha = 0.07f)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val stepPx = 24.dp.toPx()
+            val dotRadius = 1.dp.toPx()
+            var y = stepPx * 0.5f
+            while (y < size.height) {
+                var x = stepPx * 0.5f
+                while (x < size.width) {
+                    drawCircle(color = gridDotTint, radius = dotRadius, center = Offset(x, y))
+                    x += stepPx
+                }
+                y += stepPx
+            }
+        }
         val isCompactHeight = maxHeight < 500.dp
-        val topSafeClearance = if (learnState.hideUi) {
-            if (isCompactHeight) 12.dp else 24.dp
-        } else if (isCompactHeight) {
-            topBarInsetPadding.calculateTopPadding() + (if (isDotCounterVisible) 104.dp else 56.dp)
+        val density = LocalDensity.current
+        val isNarrowWidth = maxWidth < 380.dp || density.fontScale > 1.15f
+        var measuredTopOverlayPx by remember { mutableIntStateOf(0) }
+        var measuredBottomOverlayPx by remember { mutableIntStateOf(0) }
+        val hasContextualPills = !showExplore && !learnState.hideUi && !tracePracticeState.enabled &&
+            (isDotCounterVisible || settings.boxPlayEnabled || learnState.isHoldingFullPreview)
+
+        val fallbackTopClearance = if (learnState.hideUi) {
+            if (isCompactHeight) 12.dp else 20.dp
         } else {
             topBarInsetPadding.calculateTopPadding() +
-                (if (showHudCard) 172.dp else 104.dp) +
-                (if (isDotCounterVisible) 58.dp else 0.dp)
+                (if (isCompactHeight) 48.dp else 54.dp) +
+                (if (hasContextualPills) 38.dp else 0.dp)
         }
-        val bottomSafeClearance = if (isCompactHeight) {
-            bottomNavInsetPadding.calculateBottomPadding() +
-                (if (settings.boxPlayEnabled && !learnState.hideUi) 46.dp else 0.dp) + 68.dp
+        val fallbackBottomClearance = if (isCompactHeight) {
+            bottomNavInsetPadding.calculateBottomPadding() + 66.dp
         } else {
             bottomNavInsetPadding.calculateBottomPadding() +
-                (if (settings.boxPlayEnabled && !learnState.hideUi) 124.dp else 0.dp) +
-                (if (settings.compactStepBar) 60.dp else 0.dp) + 94.dp
+                (if (settings.compactStepBar) 52.dp else 0.dp) + 84.dp
+        }
+        val targetTopClearance = if (learnState.hideUi) {
+            if (isCompactHeight) 12.dp else 20.dp
+        } else if (measuredTopOverlayPx > 0) {
+            with(density) { measuredTopOverlayPx.toDp() } + 4.dp
+        } else {
+            fallbackTopClearance
+        }
+        val targetBottomClearance = if (measuredBottomOverlayPx > 0) {
+            with(density) { measuredBottomOverlayPx.toDp() } + 4.dp
+        } else {
+            fallbackBottomClearance
+        }
+        val topSafeClearance by animateDpAsState(
+            targetValue = targetTopClearance,
+            animationSpec = motionScheme.fastSpatialSpec(),
+            label = "learn_top_safe_clearance"
+        )
+        val bottomSafeClearance by animateDpAsState(
+            targetValue = targetBottomClearance,
+            animationSpec = motionScheme.fastSpatialSpec(),
+            label = "learn_bottom_safe_clearance"
+        )
+        val exploreTopPaddingDp = if (measuredTopOverlayPx > 0) {
+            with(density) { measuredTopOverlayPx.toDp() } + 4.dp
+        } else {
+            topBarInsetPadding.calculateTopPadding() + (if (isCompactHeight) 56.dp else 68.dp)
         }
 
         AnimatedContent(
@@ -235,7 +300,7 @@ fun LearnScreen(
                     isLoading = exploreLoading,
                     isImporting = exploreImporting,
                     settings = settings,
-                    topPadding = PaddingValues(top = topBarInsetPadding.calculateTopPadding() + (if (isCompactHeight) 56.dp else 68.dp)),
+                    topPadding = PaddingValues(top = exploreTopPaddingDp),
                     bottomPadding = bottomNavInsetPadding,
                     onSelectEntry = { entry ->
                         viewModel.openExploreInPractice(entry)
@@ -338,6 +403,9 @@ fun LearnScreen(
                     tracePracticeState = tracePracticeState,
                     onTracePoint = { wx, wy -> viewModel.appendTracePracticePoint(wx, wy) },
                     onTraceStrokeEnd = { viewModel.finishTracePracticeStroke() },
+                    ghostGuideEnabled = learnState.ghostGuideEnabled && !learnState.isHoldingFullPreview && !tracePracticeState.enabled,
+                    highlightActiveStep = learnState.highlightActiveStep && !learnState.isHoldingFullPreview && !tracePracticeState.enabled,
+                    totalStepParts = totalParts,
                     dotCountMode = learnState.dotCountMode,
                     highlightedDotAxisIsRow = learnState.highlightedDotAxisIsRow,
                     highlightedDotLineKey = learnState.highlightedDotLineKey,
@@ -348,7 +416,7 @@ fun LearnScreen(
             }
         }
 
-        // Top Bar: Home Quick Toggle (Learn | Explore) + Zoom (Hidden in Learn Focus Mode)
+        // Top Bar: Compact Single-Row M3 Expressive Grouped Menus (Mode/Info + Tools + Zoom)
         AnimatedVisibility(
             visible = showExplore || !learnState.hideUi,
             enter = M3Motion.panelEnter(motionScheme, Alignment.Top),
@@ -357,567 +425,545 @@ fun LearnScreen(
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
         ) {
+        var modeMenuExpanded by remember { mutableStateOf(false) }
+        var toolsMenuExpanded by remember { mutableStateOf(false) }
+        var dotsMenuExpanded by remember { mutableStateOf(false) }
+        var boxMenuExpanded by remember { mutableStateOf(false) }
+
+        val modeChevronRotation by animateFloatAsState(
+            targetValue = if (modeMenuExpanded) 180f else 0f,
+            animationSpec = motionScheme.fastSpatialSpec(),
+            label = "learn_mode_chevron_rot"
+        )
+        val toolsChevronRotation by animateFloatAsState(
+            targetValue = if (toolsMenuExpanded) 180f else 0f,
+            animationSpec = motionScheme.fastSpatialSpec(),
+            label = "learn_tools_chevron_rot"
+        )
+        val dotsChevronRotation by animateFloatAsState(
+            targetValue = if (dotsMenuExpanded) 180f else 0f,
+            animationSpec = motionScheme.fastSpatialSpec(),
+            label = "learn_dots_chevron_rot"
+        )
+        val boxChevronRotation by animateFloatAsState(
+            targetValue = if (boxMenuExpanded) 180f else 0f,
+            animationSpec = motionScheme.fastSpatialSpec(),
+            label = "learn_box_chevron_rot"
+        )
+
+        val spdLabel = when {
+            learnState.speed < 0.75f -> "0.5x"
+            learnState.speed < 1.5f -> "1x"
+            else -> "2x"
+        }
+        val activeToolsCount = (if (tracePracticeState.enabled) 1 else 0) +
+            (if (learnState.dotCountMode != LearnDotCountMode.OFF) 1 else 0) +
+            (if (settings.boxPlayEnabled) 1 else 0) +
+            (if (learnState.isLooping) 1 else 0) +
+            (if (learnState.speed != 1f) 1 else 0)
+
         Column(
-            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 4.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier
                 .fillMaxWidth()
+                .onSizeChanged { measuredTopOverlayPx = it.height }
                 .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
                 .padding(topBarInsetPadding)
-                .padding(horizontal = 12.dp, vertical = if (isCompactHeight) 4.dp else 8.dp)
+                .padding(horizontal = if (isNarrowWidth) 8.dp else 10.dp, vertical = 4.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                if (settings.homeQuickToggleEnabled) {
-                    val orderedTabs = remember(settings.homeStartTab) {
-                        if (settings.homeStartTab == HomeStartTab.EXPLORE) {
-                            listOf(HomeStartTab.EXPLORE, HomeStartTab.LEARN)
-                        } else {
-                            listOf(HomeStartTab.LEARN, HomeStartTab.EXPLORE)
-                        }
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier
-                            .then(
-                                if (isCompactHeight && !showExplore) {
-                                    Modifier.widthIn(min = 160.dp, max = 210.dp)
-                                } else {
-                                    Modifier.weight(1f)
-                                }
-                            )
-                            .testTag("home_quick_toggle_row")
-                    ) {
-                        orderedTabs.forEachIndexed { idx, tab ->
-                            val isSelected = (tab == HomeStartTab.EXPLORE) == showExplore
-                            val segShape = rememberAnimatedSegmentedHorizontalShape(
-                                index = idx,
-                                count = orderedTabs.size,
-                                selected = isSelected
-                            )
-                            val segBg by animateColorAsState(
-                                targetValue = if (isSelected) colorScheme.primaryContainer else panelSurfaceColor,
-                                animationSpec = motionScheme.fastEffectsSpec(),
-                                label = "home_toggle_bg_$idx"
-                            )
-                            val segFg by animateColorAsState(
-                                targetValue = if (isSelected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
-                                animationSpec = motionScheme.fastEffectsSpec(),
-                                label = "home_toggle_fg_$idx"
-                            )
-                            Surface(
-                                color = segBg,
-                                contentColor = segFg,
-                                shape = segShape,
-                                border = BorderStroke(
-                                    width = if (isSelected) 1.2.dp else 1.dp,
-                                    color = if (isSelected) colorScheme.primary.copy(alpha = 0.6f) else borderStrokeColor
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = if (isCompactHeight) 36.dp else 44.dp)
-                                    .m3SpringPress()
-                                    .clip(segShape)
-                                    .clickable { viewModel.setHomeExploreSelected(tab == HomeStartTab.EXPLORE) }
-                                    .testTag(
-                                        if (tab == HomeStartTab.LEARN) "learn_mode_practice_tab" else "learn_mode_explore_tab"
-                                    )
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                    modifier = Modifier.padding(horizontal = if (isCompactHeight) 8.dp else 10.dp, vertical = if (isCompactHeight) 6.dp else 9.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (tab == HomeStartTab.LEARN) Icons.Rounded.School else Icons.Rounded.Explore,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        text = tab.label,
-                                        style = if (isSelected) MaterialTheme.typography.labelMediumEmphasized else MaterialTheme.typography.labelMedium,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    Surface(
-                        color = panelSurfaceColor,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, borderStrokeColor)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = if (isCompactHeight) 6.dp else 9.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (showExplore) Icons.Rounded.Explore else Icons.Rounded.School,
-                                contentDescription = null,
-                                tint = colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (showExplore) "Explore" else "Learn",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = colorScheme.onSurface
-                            )
-                        }
-                    }
-                    if (!isCompactHeight || showExplore) {
-                        Spacer(Modifier.weight(1f))
-                    }
-                }
-
-                // In landscape/compact height, merge playback chips inline into the single top row
-                if (!showExplore && isCompactHeight) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState())
-                    ) {
-                        FilterChip(
-                            selected = tracePracticeState.enabled,
-                            onClick = { viewModel.setTracePracticeEnabled(!tracePracticeState.enabled) },
-                            label = { Text(if (tracePracticeState.enabled) "Tracing" else "Trace", maxLines = 1) },
-                            leadingIcon = { Icon(Icons.Rounded.Gesture, contentDescription = "Toggle guided trace practice", modifier = Modifier.size(15.dp)) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = panelSurfaceColor,
-                                selectedContainerColor = colorScheme.primaryContainer,
-                                selectedLabelColor = colorScheme.onPrimaryContainer,
-                                selectedLeadingIconColor = colorScheme.primary
-                            ),
-                            modifier = Modifier.height(34.dp).testTag("learn_trace_practice_toggle")
-                        )
-                        if (!tracePracticeState.enabled) {
-                            FilterChip(
-                                selected = learnState.dotCountMode != LearnDotCountMode.OFF,
-                                onClick = { viewModel.cycleLearnDotCountMode() },
-                                label = {
-                                    Text(
-                                        text = if (learnState.dotCountMode == LearnDotCountMode.OFF) {
-                                            "Dots"
-                                        } else {
-                                            learnState.dotCountMode.shortLabel
-                                        },
-                                        maxLines = 1
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Grid3x3,
-                                        contentDescription = "Count dots by row or column",
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = panelSurfaceColor,
-                                    selectedContainerColor = colorScheme.tertiaryContainer,
-                                    selectedLabelColor = colorScheme.onTertiaryContainer,
-                                    selectedLeadingIconColor = colorScheme.tertiary
-                                ),
-                                modifier = Modifier.height(34.dp).testTag("learn_dot_count_toggle")
-                            )
-                            FilterChip(
-                                selected = settings.boxPlayEnabled,
-                                onClick = { viewModel.toggleBoxPlayQuick() },
-                                label = { Text(if (settings.boxPlayEnabled) "Box On" else "Box", maxLines = 1) },
-                                leadingIcon = { Icon(Icons.Rounded.CropFree, contentDescription = "Toggle Box Play focus", modifier = Modifier.size(15.dp)) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = panelSurfaceColor,
-                                    selectedContainerColor = colorScheme.secondaryContainer,
-                                    selectedLabelColor = colorScheme.onSecondaryContainer,
-                                    selectedLeadingIconColor = colorScheme.primary
-                                ),
-                                modifier = Modifier.height(34.dp).testTag("learn_box_play_toggle")
-                            )
-                        val spdLabel = when {
-                            learnState.speed < 0.75f -> "0.5x"
-                            learnState.speed < 1.5f -> "1x"
-                            else -> "2x"
-                        }
-                        FilterChip(
-                            selected = learnState.speed != 1f,
-                            onClick = { viewModel.cycleLearnSpeed() },
-                            label = { Text(spdLabel, maxLines = 1) },
-                            leadingIcon = { Icon(Icons.Rounded.Speed, contentDescription = "Playback speed", modifier = Modifier.size(15.dp)) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = panelSurfaceColor,
-                                selectedContainerColor = colorScheme.secondaryContainer,
-                                selectedLabelColor = colorScheme.onSecondaryContainer
-                            ),
-                            modifier = Modifier.height(34.dp).testTag("learn_speed_button")
-                        )
-                        FilterChip(
-                            selected = false,
-                            onClick = { viewModel.rotateDesignBy(45f) },
-                            label = { Text("45°", maxLines = 1) },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = "Rotate 45 degrees", modifier = Modifier.size(15.dp)) },
-                            colors = FilterChipDefaults.filterChipColors(containerColor = panelSurfaceColor),
-                            modifier = Modifier.height(34.dp).testTag("learn_rotate_45_button")
-                        )
-                        FilterChip(
-                            selected = learnState.isLooping,
-                            onClick = { viewModel.toggleLearnLoop() },
-                            label = { Text(if (learnState.isLooping) "Loop On" else "Loop", maxLines = 1) },
-                            leadingIcon = { Icon(Icons.Rounded.Repeat, contentDescription = "Toggle loop playback", modifier = Modifier.size(15.dp)) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = panelSurfaceColor,
-                                selectedContainerColor = colorScheme.secondaryContainer,
-                                selectedLabelColor = colorScheme.onSecondaryContainer,
-                                selectedLeadingIconColor = colorScheme.primary
-                            ),
-                            modifier = Modifier.height(34.dp).testTag("learn_loop_toggle")
-                        )
-                        FilterChip(
-                            selected = learnState.hideUi,
-                            onClick = { viewModel.toggleLearnHideUi() },
-                            label = { Text("Hide UI", maxLines = 1) },
-                            leadingIcon = { Icon(Icons.Rounded.VisibilityOff, contentDescription = "Hide UI", modifier = Modifier.size(15.dp)) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = panelSurfaceColor,
-                                selectedContainerColor = colorScheme.secondaryContainer,
-                                selectedLabelColor = colorScheme.onSecondaryContainer
-                            ),
-                            modifier = Modifier.height(34.dp).testTag("learn_hide_ui_chip")
-                        )
-                        }
-                    }
-                }
-
-                if (!showExplore) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        SmallPillAction(
-                            label = "−",
-                            index = 0,
-                            count = 3,
-                            panelColor = panelSurfaceColor,
-                            borderColor = borderStrokeColor,
-                            testTag = "learn_zoom_out",
-                            onClick = { viewModel.adjustLearnZoom(0.85f) }
-                        )
-                        SmallPillAction(
-                            label = "${(learnState.zoom * 100).roundToInt()}%",
-                            index = 1,
-                            count = 3,
-                            panelColor = panelSurfaceColor,
-                            borderColor = borderStrokeColor,
-                            testTag = "learn_zoom_reset",
-                            onClick = { viewModel.adjustLearnZoom(1f, reset = true) }
-                        )
-                        SmallPillAction(
-                            label = "+",
-                            index = 2,
-                            count = 3,
-                            panelColor = panelSurfaceColor,
-                            borderColor = borderStrokeColor,
-                            testTag = "learn_zoom_in",
-                            onClick = { viewModel.adjustLearnZoom(1.18f) }
-                        )
-                    }
-                }
-            }
-
-            if (!showExplore && !isCompactHeight) {
-                if (showHudCard) {
-                    Surface(
-                        color = panelSurfaceColor,
-                        shape = MaterialTheme.shapes.large,
-                        border = BorderStroke(1.dp, borderStrokeColor),
-                        tonalElevation = if (transparentTheme) 0.dp else 2.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(
-                                horizontal = 14.dp,
-                                vertical = if (settings.compactModeEnabled) 6.dp else 8.dp
-                            )
-                        ) {
-                            if (settings.topPatternInfo) {
-                                Text(
-                                    text = design.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${design.formula} · ${design.dots.size} Pulli · Part $currentPart/$totalParts",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (settings.geometricAnalysis) {
-                                val markPart = if (geometry.markerStrokeMetrics.isNotEmpty()) {
-                                    " · Mark ${geometry.markerStrokeMetrics.size}"
-                                } else ""
-                                Text(
-                                    text = "Len ${"%.1f".format(geometry.combinedDrawLength)} · Loops ${geometry.loopCount}$markPart · Area ${"%.1f".format(geometry.totalArea)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Playback & Trace Mode FilterChip Strip
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                ) {
-                    FilterChip(
-                        selected = tracePracticeState.enabled,
-                        onClick = { viewModel.setTracePracticeEnabled(!tracePracticeState.enabled) },
-                        label = {
-                            Text(
-                                text = if (tracePracticeState.enabled) "Trace On" else "Trace Practice",
-                                maxLines = 1
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Gesture,
-                                contentDescription = "Toggle interactive guided trace practice",
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = panelSurfaceColor,
-                            selectedContainerColor = colorScheme.primaryContainer,
-                            selectedLabelColor = colorScheme.onPrimaryContainer,
-                            selectedLeadingIconColor = colorScheme.primary
-                        ),
-                        modifier = Modifier.testTag("learn_trace_practice_toggle")
+                // YELLOW ZONE OPTIMIZED: M3 Expressive SplitButton + Grouped Menu (Explore/Learn + Pattern Stats)
+                Box(modifier = Modifier.testTag("home_quick_toggle_row")) {
+                    val splitColors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.secondaryContainer,
+                        contentColor = colorScheme.onSecondaryContainer
                     )
-
-                    if (!tracePracticeState.enabled) {
-                    FilterChip(
-                        selected = learnState.dotCountMode != LearnDotCountMode.OFF,
-                        onClick = { viewModel.cycleLearnDotCountMode() },
-                        label = {
-                            Text(
-                                text = when (learnState.dotCountMode) {
-                                    LearnDotCountMode.OFF -> "Count Dots"
-                                    LearnDotCountMode.ROWS -> "Dots: Rows"
-                                    LearnDotCountMode.COLUMNS -> "Dots: Cols"
-                                    LearnDotCountMode.BOTH -> "Dots: R+C"
-                                },
-                                maxLines = 1
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Grid3x3,
-                                contentDescription = "Toggle row and column dot counter",
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = panelSurfaceColor,
-                            selectedContainerColor = colorScheme.tertiaryContainer,
-                            selectedLabelColor = colorScheme.onTertiaryContainer,
-                            selectedLeadingIconColor = colorScheme.tertiary
-                        ),
-                        modifier = Modifier.testTag("learn_dot_count_toggle")
-                    )
-
-                    FilterChip(
-                        selected = settings.boxPlayEnabled,
-                        onClick = { viewModel.toggleBoxPlayQuick() },
-                        label = {
-                            Text(
-                                text = if (settings.boxPlayEnabled) "Box On" else "Box Play",
-                                maxLines = 1
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.CropFree,
-                                contentDescription = "Toggle Box Play focus",
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = panelSurfaceColor,
-                            selectedContainerColor = colorScheme.secondaryContainer,
-                            selectedLabelColor = colorScheme.onSecondaryContainer,
-                            selectedLeadingIconColor = colorScheme.primary
-                        ),
-                        modifier = Modifier.testTag("learn_box_play_toggle")
-                    )
-
-                    val spdLabel = when {
-                        learnState.speed < 0.75f -> "0.5x"
-                        learnState.speed < 1.5f -> "1x"
-                        else -> "2x"
-                    }
-                    FilterChip(
-                        selected = learnState.speed != 1f,
-                        onClick = { viewModel.cycleLearnSpeed() },
-                        label = { Text(spdLabel, maxLines = 1) },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Speed, contentDescription = "Playback speed", modifier = Modifier.size(16.dp))
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = panelSurfaceColor,
-                            selectedContainerColor = colorScheme.secondaryContainer,
-                            selectedLabelColor = colorScheme.onSecondaryContainer
-                        ),
-                        modifier = Modifier.testTag("learn_speed_button")
-                    )
-
-                    FilterChip(
-                        selected = false,
-                        onClick = { viewModel.rotateDesignBy(45f) },
-                        label = { Text("45°", maxLines = 1) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.RotateRight,
-                                contentDescription = "Rotate 45 degrees",
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(containerColor = panelSurfaceColor),
-                        modifier = Modifier.testTag("learn_rotate_45_button")
-                    )
-
-                    FilterChip(
-                        selected = learnState.isLooping,
-                        onClick = { viewModel.toggleLearnLoop() },
-                        label = {
-                            Text(
-                                text = if (learnState.isLooping) "Loop On" else "Loop",
-                                maxLines = 1
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Repeat,
-                                contentDescription = "Toggle loop playback",
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = panelSurfaceColor,
-                            selectedContainerColor = colorScheme.secondaryContainer,
-                            selectedLabelColor = colorScheme.onSecondaryContainer,
-                            selectedLeadingIconColor = colorScheme.primary
-                        ),
-                        modifier = Modifier.testTag("learn_loop_toggle")
-                    )
-
-                    if (settings.tapHoldFullPreview) {
-                        Surface(
-                            color = if (learnState.isHoldingFullPreview) colorScheme.primary else panelSurfaceColor,
-                            shape = MaterialTheme.shapes.small,
-                            border = BorderStroke(
-                                1.dp,
-                                if (learnState.isHoldingFullPreview) colorScheme.primary else borderStrokeColor
-                            ),
-                            modifier = Modifier
-                                .height(32.dp)
-                                .clip(MaterialTheme.shapes.small)
-                                .pointerInput(settings.tapHoldFullPreview) {
-                                    awaitEachGesture {
-                                        awaitFirstDown(requireUnconsumed = false)
-                                        viewModel.setHoldingFullPreview(true)
-                                        try {
-                                            waitForUpOrCancellation()
-                                        } finally {
-                                            viewModel.setHoldingFullPreview(false)
-                                        }
+                    SplitButtonLayout(
+                        leadingButton = {
+                            SplitButtonDefaults.LeadingButton(
+                                onClick = {
+                                    if (settings.homeQuickToggleEnabled) {
+                                        viewModel.setHomeExploreSelected(!showExplore)
+                                    } else {
+                                        modeMenuExpanded = true
                                     }
-                                }
-                                .testTag("learn_hold_full_design_button")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 12.dp)
+                                },
+                                colors = splitColors,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 38.dp)
+                                    .testTag(if (showExplore) "learn_mode_explore_tab" else "learn_mode_practice_tab")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Visibility,
-                                    contentDescription = "Hold to view full design",
-                                    tint = if (learnState.isHoldingFullPreview) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
+                                    imageVector = if (showExplore) Icons.Rounded.Explore else Icons.Rounded.School,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                Spacer(Modifier.width(6.dp))
+                                Spacer(Modifier.width(5.dp))
                                 Text(
-                                    text = "Hold Full",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (learnState.isHoldingFullPreview) colorScheme.onPrimary else colorScheme.onSurface,
+                                    text = if (showExplore) "Explore" else "Learn",
+                                    style = MaterialTheme.typography.labelMediumEmphasized,
                                     maxLines = 1
                                 )
                             }
-                        }
-                    }
-                    FilterChip(
-                        selected = learnState.hideUi,
-                        onClick = { viewModel.toggleLearnHideUi() },
-                        label = { Text("Hide UI", maxLines = 1) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.VisibilityOff,
-                                contentDescription = "Hide all UI except step-by-step playback",
-                                modifier = Modifier.size(16.dp)
-                            )
                         },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = panelSurfaceColor,
-                            selectedContainerColor = colorScheme.secondaryContainer,
-                            selectedLabelColor = colorScheme.onSecondaryContainer
-                        ),
-                        modifier = Modifier.testTag("learn_hide_ui_chip")
+                        trailingButton = {
+                            SplitButtonDefaults.TrailingButton(
+                                checked = modeMenuExpanded,
+                                onCheckedChange = { modeMenuExpanded = it },
+                                colors = splitColors,
+                                modifier = Modifier
+                                    .heightIn(min = 38.dp)
+                                    .testTag("learn_mode_menu_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Mode and pattern info menu",
+                                    modifier = Modifier
+                                        .size(SplitButtonDefaults.TrailingIconSize)
+                                        .graphicsLayer { rotationZ = modeChevronRotation }
+                                )
+                            }
+                        }
                     )
+
+                    DropdownMenuPopup(
+                        expanded = modeMenuExpanded,
+                        onDismissRequest = { modeMenuExpanded = false }
+                    ) {
+                        val hasStatsGroup = !showExplore && showHudCard
+                        val groupCount = (if (settings.homeQuickToggleEnabled) 1 else 0) + (if (hasStatsGroup) 1 else 0)
+                        var gIdx = 0
+
+                        if (settings.homeQuickToggleEnabled) {
+                            DropdownMenuGroup(
+                                shapes = MenuDefaults.groupShape(index = gIdx++, count = groupCount.coerceAtLeast(1)),
+                                containerColor = MenuDefaults.groupStandardContainerColor
+                            ) {
+                                ExpressiveMenuGroupHeader("Navigation")
+                                ExpressiveCheckableMenuItem(
+                                    checked = !showExplore,
+                                    onCheckedChange = {
+                                        modeMenuExpanded = false
+                                        viewModel.setHomeExploreSelected(false)
+                                    },
+                                    title = "Learn Practice",
+                                    supportingText = "Step-by-step Kolam player",
+                                    index = 0,
+                                    count = 2,
+                                    leadingIcon = Icons.Rounded.School,
+                                    modifier = Modifier.testTag("learn_menu_switch_practice")
+                                )
+                                ExpressiveCheckableMenuItem(
+                                    checked = showExplore,
+                                    onCheckedChange = {
+                                        modeMenuExpanded = false
+                                        viewModel.setHomeExploreSelected(true)
+                                    },
+                                    title = "Explore Gallery",
+                                    supportingText = "Browse community patterns",
+                                    index = 1,
+                                    count = 2,
+                                    leadingIcon = Icons.Rounded.Explore,
+                                    modifier = Modifier.testTag("learn_menu_switch_explore")
+                                )
+                            }
+                        }
+
+                        if (hasStatsGroup) {
+                            if (gIdx > 0) Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+                            val markPart = if (geometry.markerStrokeMetrics.isNotEmpty()) {
+                                " · Mark ${geometry.markerStrokeMetrics.size}"
+                            } else ""
+                            DropdownMenuGroup(
+                                shapes = MenuDefaults.groupShape(index = gIdx, count = groupCount.coerceAtLeast(1)),
+                                containerColor = MenuDefaults.groupStandardContainerColor
+                            ) {
+                                ExpressiveMenuGroupHeader("Pattern Details")
+                                ExpressiveActionMenuItem(
+                                    title = design.name,
+                                    supportingText = "${design.formula} · ${design.dots.size} Pulli · Part $currentPart/$totalParts",
+                                    extraLine = if (settings.geometricAnalysis) {
+                                        "Len ${"%.1f".format(geometry.combinedDrawLength)} · Loops ${geometry.loopCount}$markPart · Area ${"%.1f".format(geometry.totalArea)}"
+                                    } else null,
+                                    index = 0,
+                                    count = 2,
+                                    leadingIcon = Icons.Rounded.Info,
+                                    onClick = { modeMenuExpanded = false }
+                                )
+                                ExpressiveActionMenuItem(
+                                    title = "Pattern Settings",
+                                    supportingText = "Grid, theme & playback options",
+                                    index = 1,
+                                    count = 2,
+                                    leadingIcon = Icons.Rounded.Settings,
+                                    onClick = {
+                                        modeMenuExpanded = false
+                                        viewModel.setShowSettingsSheet(true)
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
 
-                if (learnState.isHoldingFullPreview) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                // RED ZONE OPTIMIZED: Single M3 Expressive Grouped Tools Menu (Practice, Dot Counts, Playback)
+                if (!showExplore) {
+                    Box(modifier = Modifier.testTag("learn_tools_menu_anchor")) {
+                        val hasActiveTool = activeToolsCount > 0
                         Surface(
-                            color = colorScheme.primaryContainer,
+                            color = if (hasActiveTool) colorScheme.secondaryContainer else panelSurfaceColor,
+                            contentColor = if (hasActiveTool) colorScheme.onSecondaryContainer else colorScheme.onSurface,
                             shape = CircleShape,
-                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.6f)),
-                            modifier = Modifier.testTag("learn_hold_preview_badge")
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (hasActiveTool) colorScheme.primary.copy(alpha = 0.45f) else borderStrokeColor
+                            ),
+                            tonalElevation = if (transparentTheme) 0.dp else 2.dp,
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .m3SpringPress()
+                                .clip(CircleShape)
+                                .clickable { toolsMenuExpanded = true }
+                                .testTag("learn_tools_menu_button")
                         ) {
-                            Text(
-                                text = if (learnState.resumeAfterFullPreview) "Full Design · Paused" else "Full Design Preview",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = "Learn tools menu",
+                                    tint = if (hasActiveTool) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Tools",
+                                    style = MaterialTheme.typography.labelMediumEmphasized,
+                                    maxLines = 1
+                                )
+                                if (activeToolsCount > 0) {
+                                    Surface(
+                                        color = colorScheme.primary,
+                                        contentColor = colorScheme.onPrimary,
+                                        shape = CircleShape,
+                                        modifier = Modifier.size(18.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "$activeToolsCount",
+                                                style = MaterialTheme.typography.labelSmallEmphasized,
+                                                fontFamily = RobotoMonoFontFamily,
+                                                fontSize = 10.sp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .graphicsLayer { rotationZ = toolsChevronRotation }
+                                )
+                            }
+                        }
+
+                        DropdownMenuPopup(
+                            expanded = toolsMenuExpanded,
+                            onDismissRequest = { toolsMenuExpanded = false }
+                        ) {
+                            // Group 0: Practice & Focus Modes (Checkable segmented pills!)
+                            DropdownMenuGroup(
+                                shapes = MenuDefaults.groupShape(index = 0, count = 3),
+                                containerColor = MenuDefaults.groupStandardContainerColor
+                            ) {
+                                ExpressiveMenuGroupHeader("Practice")
+                                val practiceCount = if (tracePracticeState.enabled) {
+                                    1
+                                } else {
+                                    3 + (if (settings.tapHoldFullPreview) 1 else 0)
+                                }
+                                var pIdx = 0
+                                ExpressiveCheckableMenuItem(
+                                    checked = tracePracticeState.enabled,
+                                    onCheckedChange = { enabled ->
+                                        viewModel.setTracePracticeEnabled(enabled)
+                                    },
+                                    title = "Trace Practice",
+                                    supportingText = "Guided finger trace mode",
+                                    index = pIdx++,
+                                    count = practiceCount,
+                                    leadingIcon = Icons.Rounded.Gesture,
+                                    modifier = Modifier.testTag("learn_trace_practice_toggle")
+                                )
+                                if (!tracePracticeState.enabled) {
+                                    ExpressiveCheckableMenuItem(
+                                        checked = settings.boxPlayEnabled,
+                                        onCheckedChange = { viewModel.toggleBoxPlayQuick() },
+                                        title = "Box Play Focus",
+                                        supportingText = "Isolate strokes inside box",
+                                        index = pIdx++,
+                                        count = practiceCount,
+                                        leadingIcon = Icons.Rounded.CropFree,
+                                        modifier = Modifier.testTag("learn_box_play_toggle")
+                                    )
+                                    if (settings.tapHoldFullPreview) {
+                                        ExpressiveCheckableMenuItem(
+                                            checked = learnState.isHoldingFullPreview,
+                                            onCheckedChange = { viewModel.setHoldingFullPreview(it) },
+                                            title = "Full Design Preview",
+                                            supportingText = "Reveal complete weave",
+                                            index = pIdx++,
+                                            count = practiceCount,
+                                            leadingIcon = Icons.Rounded.Visibility,
+                                            modifier = Modifier.testTag("learn_hold_full_design_button")
+                                        )
+                                    }
+                                    ExpressiveActionMenuItem(
+                                        title = "Hide UI",
+                                        supportingText = "Distraction-free focus view",
+                                        index = pIdx,
+                                        count = practiceCount,
+                                        leadingIcon = Icons.Rounded.VisibilityOff,
+                                        onClick = {
+                                            toolsMenuExpanded = false
+                                            viewModel.toggleLearnHideUi()
+                                        },
+                                        modifier = Modifier.testTag("learn_hide_ui_chip")
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+
+                            // Group 1: Count Dots Modes (Checkable segmented pills!)
+                            DropdownMenuGroup(
+                                shapes = MenuDefaults.groupShape(index = 1, count = 3),
+                                containerColor = MenuDefaults.groupStandardContainerColor
+                            ) {
+                                ExpressiveMenuGroupHeader("Dot Counts")
+                                val dotModes = listOf(
+                                    Triple(LearnDotCountMode.OFF, "Off", "Hide row & column badges"),
+                                    Triple(LearnDotCountMode.ROWS, "Rows (${rowDotCounts.size}R)", "Show dots per row"),
+                                    Triple(LearnDotCountMode.COLUMNS, "Columns (${colDotCounts.size}C)", "Show dots per column"),
+                                    Triple(LearnDotCountMode.BOTH, "Both (R + C)", "${design.dots.size} Pulli total")
+                                )
+                                dotModes.forEachIndexed { idx, (mode, title, subtitle) ->
+                                    ExpressiveCheckableMenuItem(
+                                        checked = learnState.dotCountMode == mode,
+                                        onCheckedChange = { viewModel.setLearnDotCountMode(mode) },
+                                        title = title,
+                                        supportingText = subtitle,
+                                        index = idx,
+                                        count = dotModes.size,
+                                        leadingIcon = Icons.Rounded.Grid3x3,
+                                        modifier = Modifier.testTag("learn_dot_count_mode_${mode.name.lowercase()}")
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+
+                            // Group 2: Playback & Canvas Transforms
+                            DropdownMenuGroup(
+                                shapes = MenuDefaults.groupShape(index = 2, count = 3),
+                                containerColor = MenuDefaults.groupStandardContainerColor
+                            ) {
+                                ExpressiveMenuGroupHeader("Playback")
+                                ExpressiveCheckableMenuItem(
+                                    checked = learnState.isLooping,
+                                    onCheckedChange = { viewModel.toggleLearnLoop() },
+                                    title = "Loop Playback",
+                                    supportingText = "Repeat animation continuously",
+                                    index = 0,
+                                    count = 3,
+                                    leadingIcon = Icons.Rounded.Repeat,
+                                    modifier = Modifier.testTag("learn_loop_toggle")
+                                )
+                                ExpressiveActionMenuItem(
+                                    title = "Playback Speed · $spdLabel",
+                                    supportingText = "Tap to cycle speed",
+                                    index = 1,
+                                    count = 3,
+                                    leadingIcon = Icons.Rounded.Speed,
+                                    onClick = { viewModel.cycleLearnSpeed() },
+                                    modifier = Modifier.testTag("learn_speed_button")
+                                )
+                                ExpressiveActionMenuItem(
+                                    title = "Rotate 45°",
+                                    supportingText = "Turn Kolam orientation",
+                                    index = 2,
+                                    count = 3,
+                                    leadingIcon = Icons.AutoMirrored.Rounded.RotateRight,
+                                    onClick = { viewModel.rotateDesignBy(45f) },
+                                    modifier = Modifier.testTag("learn_rotate_45_button")
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                if (!showExplore) {
+                    if (isNarrowWidth) {
+                        var zoomMenuExpanded by remember { mutableStateOf(false) }
+                        val zoomChevronRotation by animateFloatAsState(
+                            targetValue = if (zoomMenuExpanded) 180f else 0f,
+                            animationSpec = motionScheme.fastSpatialSpec(),
+                            label = "learn_zoom_chevron_rot"
+                        )
+                        Box {
+                            Surface(
+                                color = panelSurfaceColor,
+                                contentColor = colorScheme.onSurface,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, borderStrokeColor),
+                                modifier = Modifier
+                                    .heightIn(min = 38.dp)
+                                    .clip(CircleShape)
+                                    .clickable { zoomMenuExpanded = true }
+                                    .testTag("learn_zoom_reset")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "${(learnState.zoom * 100).roundToInt()}%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = RobotoMonoFontFamily,
+                                        maxLines = 1
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "Zoom controls",
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .graphicsLayer { rotationZ = zoomChevronRotation }
+                                    )
+                                }
+                            }
+                            DropdownMenuPopup(
+                                expanded = zoomMenuExpanded,
+                                onDismissRequest = { zoomMenuExpanded = false }
+                            ) {
+                                DropdownMenuGroup(
+                                    shapes = MenuDefaults.groupShape(index = 0, count = 1),
+                                    containerColor = MenuDefaults.groupStandardContainerColor
+                                ) {
+                                    ExpressiveMenuGroupHeader("Zoom")
+                                    ExpressiveActionMenuItem(
+                                        title = "Zoom In",
+                                        supportingText = "Magnify Kolam (+18%)",
+                                        index = 0,
+                                        count = 3,
+                                        leadingIcon = Icons.Rounded.Add,
+                                        onClick = { viewModel.adjustLearnZoom(1.18f) },
+                                        modifier = Modifier.testTag("learn_zoom_in")
+                                    )
+                                    ExpressiveActionMenuItem(
+                                        title = "Reset Zoom (100%)",
+                                        supportingText = "Fit Kolam to screen",
+                                        index = 1,
+                                        count = 3,
+                                        leadingIcon = Icons.Rounded.RestartAlt,
+                                        onClick = {
+                                            zoomMenuExpanded = false
+                                            viewModel.adjustLearnZoom(1f, reset = true)
+                                        }
+                                    )
+                                    ExpressiveActionMenuItem(
+                                        title = "Zoom Out",
+                                        supportingText = "Shrink view (−15%)",
+                                        index = 2,
+                                        count = 3,
+                                        leadingIcon = Icons.Rounded.Remove,
+                                        onClick = { viewModel.adjustLearnZoom(0.85f) },
+                                        modifier = Modifier.testTag("learn_zoom_out")
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        // Stitch unified single CircleShape zoom pill (− | 100% | +)
+                        Surface(
+                            color = colorScheme.surfaceContainer,
+                            contentColor = colorScheme.onSurface,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, borderStrokeColor),
+                            modifier = Modifier.heightIn(min = 38.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(0.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .heightIn(min = 38.dp)
+                                        .clip(CircleShape)
+                                        .clickable { viewModel.adjustLearnZoom(0.85f) }
+                                        .padding(horizontal = 10.dp)
+                                        .testTag("learn_zoom_out")
+                                ) {
+                                    Text(
+                                        text = "−",
+                                        style = MaterialTheme.typography.labelMediumEmphasized,
+                                        fontFamily = RobotoMonoFontFamily,
+                                        color = colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .heightIn(min = 38.dp)
+                                        .clip(CircleShape)
+                                        .clickable { viewModel.adjustLearnZoom(1f, reset = true) }
+                                        .padding(horizontal = 4.dp)
+                                        .testTag("learn_zoom_reset")
+                                ) {
+                                    Text(
+                                        text = "${(learnState.zoom * 100).roundToInt()}%",
+                                        style = MaterialTheme.typography.labelSmallEmphasized,
+                                        fontFamily = RobotoMonoFontFamily,
+                                        color = colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .heightIn(min = 38.dp)
+                                        .clip(CircleShape)
+                                        .clickable { viewModel.adjustLearnZoom(1.18f) }
+                                        .padding(horizontal = 10.dp)
+                                        .testTag("learn_zoom_in")
+                                ) {
+                                    Text(
+                                        text = "+",
+                                        style = MaterialTheme.typography.labelMediumEmphasized,
+                                        fontFamily = RobotoMonoFontFamily,
+                                        color = colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // Interactive Row & Column Dot Count Inspector Bar (visible when Count Dots is enabled)
-            AnimatedVisibility(
-                visible = !showExplore && isDotCounterVisible && design.dots.isNotEmpty(),
-                enter = M3Motion.panelEnter(motionScheme, Alignment.Top),
-                exit = M3Motion.panelExit(motionScheme, Alignment.Top)
-            ) {
-                val activeSpotlightText = remember(
+            // Contextual Compact Active-Tool Pills (ONLY shown when Dot Counts, Box Play, or Full Preview is active)
+            if (hasContextualPills) {
+                val activeSpotlightLabel = remember(
                     learnState.highlightedDotAxisIsRow,
                     learnState.highlightedDotLineKey,
                     rowDotCounts,
@@ -925,151 +971,339 @@ fun LearnScreen(
                 ) {
                     val key = learnState.highlightedDotLineKey ?: return@remember null
                     if (learnState.highlightedDotAxisIsRow) {
-                        rowDotCounts.firstOrNull { it.lineKey == key }?.let { r ->
-                            "Row ${r.index} · ${r.dots.size} Dot${if (r.dots.size == 1) "" else "s"}"
-                        }
+                        rowDotCounts.firstOrNull { it.lineKey == key }?.let { "R${it.index}: ${it.dots.size}" }
                     } else {
-                        colDotCounts.firstOrNull { it.lineKey == key }?.let { c ->
-                            "Col ${c.index} · ${c.dots.size} Dot${if (c.dots.size == 1) "" else "s"}"
-                        }
+                        colDotCounts.firstOrNull { it.lineKey == key }?.let { "C${it.index}: ${it.dots.size}" }
                     }
                 }
+                val boxStrokeCount = remember(
+                    settings.boxPlayEnabled,
+                    geometry,
+                    learnState.boxCenterX,
+                    learnState.boxCenterY,
+                    learnState.boxHalfSizeGrid,
+                    design.rotationDegrees
+                ) {
+                    if (!settings.boxPlayEnabled) 0 else BoxPlayEngine.buildBoxPlayPlan(
+                        geometry = geometry,
+                        boxCenterX = learnState.boxCenterX,
+                        boxCenterY = learnState.boxCenterY,
+                        boxHalfSizeGrid = learnState.boxHalfSizeGrid,
+                        rotationDegrees = design.rotationDegrees
+                    ).runs.size
+                }
 
-                Surface(
-                    color = panelSurfaceColor,
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, borderStrokeColor),
-                    tonalElevation = if (transparentTheme) 0.dp else 2.dp,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("learn_dot_count_bar")
+                        .horizontalScroll(rememberScrollState())
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        // Quick Axis Switcher (Rows / Cols / Both)
-                        listOf(
-                            LearnDotCountMode.ROWS to "Rows",
-                            LearnDotCountMode.COLUMNS to "Cols",
-                            LearnDotCountMode.BOTH to "Both"
-                        ).forEach { (mode, label) ->
-                            val selected = learnState.dotCountMode == mode
+                    // Contextual Dot Counts Grouped Menu Pill (replaces full-width Red Dot Count Bar)
+                    if (isDotCounterVisible && design.dots.isNotEmpty()) {
+                        Box(modifier = Modifier.testTag("learn_dot_count_bar")) {
                             Surface(
-                                color = if (selected) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh,
-                                contentColor = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
+                                color = colorScheme.tertiaryContainer,
+                                contentColor = colorScheme.onTertiaryContainer,
                                 shape = CircleShape,
+                                border = BorderStroke(1.dp, colorScheme.tertiary.copy(alpha = 0.45f)),
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .clickable { viewModel.setLearnDotCountMode(mode) }
-                                    .testTag("learn_dot_count_mode_${mode.name.lowercase()}")
+                                    .clickable { dotsMenuExpanded = true }
+                                    .testTag("learn_dot_count_toggle")
                             ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Grid3x3,
+                                        contentDescription = "Inspect row and column dot counts",
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = activeSpotlightLabel ?: "${learnState.dotCountMode.shortLabel} · ${design.dots.size}•",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .graphicsLayer { rotationZ = dotsChevronRotation }
+                                    )
+                                }
+                            }
+
+                            DropdownMenuPopup(
+                                expanded = dotsMenuExpanded,
+                                onDismissRequest = { dotsMenuExpanded = false }
+                            ) {
+                                // Group 0: Axis Mode Switcher (GroupedMenuSample style)
+                                DropdownMenuGroup(
+                                    shapes = MenuDefaults.groupShape(index = 0, count = 2),
+                                    containerColor = MenuDefaults.groupStandardContainerColor
+                                ) {
+                                    ExpressiveMenuGroupHeader("Dot Axis")
+                                    val axisModes = listOf(
+                                        LearnDotCountMode.ROWS to "Rows (${rowDotCounts.size}R)",
+                                        LearnDotCountMode.COLUMNS to "Columns (${colDotCounts.size}C)",
+                                        LearnDotCountMode.BOTH to "Both (${rowDotCounts.size}R × ${colDotCounts.size}C)"
+                                    )
+                                    axisModes.forEachIndexed { idx, (mode, label) ->
+                                        ExpressiveCheckableMenuItem(
+                                            checked = learnState.dotCountMode == mode,
+                                            onCheckedChange = { viewModel.setLearnDotCountMode(mode) },
+                                            title = label,
+                                            index = idx,
+                                            count = axisModes.size + 1,
+                                            leadingIcon = Icons.Rounded.Grid3x3
+                                        )
+                                    }
+                                    ExpressiveActionMenuItem(
+                                        title = "Hide Dot Counts",
+                                        index = axisModes.size,
+                                        count = axisModes.size + 1,
+                                        leadingIcon = Icons.Rounded.Close,
+                                        isDestructive = true,
+                                        onClick = {
+                                            dotsMenuExpanded = false
+                                            viewModel.setLearnDotCountMode(LearnDotCountMode.OFF)
+                                        },
+                                        modifier = Modifier.testTag("learn_dot_count_close")
+                                    )
+                                }
+
+                                Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+
+                                // Group 1: Spotlight Individual Row / Column (1..N numbered dots)
+                                DropdownMenuGroup(
+                                    shapes = MenuDefaults.groupShape(index = 1, count = 2),
+                                    containerColor = MenuDefaults.groupStandardContainerColor
+                                ) {
+                                    ExpressiveMenuGroupHeader("Spotlight Line")
+                                    val spotKey = learnState.highlightedDotLineKey
+                                    val showRowsList = learnState.dotCountMode == LearnDotCountMode.ROWS || learnState.dotCountMode == LearnDotCountMode.BOTH
+                                    val showColsList = learnState.dotCountMode == LearnDotCountMode.COLUMNS || learnState.dotCountMode == LearnDotCountMode.BOTH
+                                    val totalLineItems = (if (spotKey != null) 1 else 0) +
+                                        (if (showRowsList) rowDotCounts.size else 0) +
+                                        (if (showColsList) colDotCounts.size else 0)
+                                    var lineIdx = 0
+
+                                    if (spotKey != null) {
+                                        ExpressiveActionMenuItem(
+                                            title = "Clear Spotlight",
+                                            supportingText = "Show all lines normally",
+                                            index = lineIdx++,
+                                            count = totalLineItems.coerceAtLeast(1),
+                                            leadingIcon = Icons.Rounded.Close,
+                                            onClick = {
+                                                viewModel.toggleHighlightedDotLine(
+                                                    isRow = learnState.highlightedDotAxisIsRow,
+                                                    lineKey = spotKey
+                                                )
+                                            }
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .heightIn(max = 220.dp)
+                                            .verticalScroll(rememberScrollState())
+                                    ) {
+                                        if (showRowsList) {
+                                            rowDotCounts.forEach { row ->
+                                                val isSpot = learnState.highlightedDotAxisIsRow && learnState.highlightedDotLineKey == row.lineKey
+                                                ExpressiveCheckableMenuItem(
+                                                    checked = isSpot,
+                                                    onCheckedChange = {
+                                                        viewModel.toggleHighlightedDotLine(isRow = true, lineKey = row.lineKey)
+                                                    },
+                                                    title = "Row ${row.index}  ·  ${row.dots.size} dot${if (row.dots.size == 1) "" else "s"}",
+                                                    titleFontFamily = RobotoMonoFontFamily,
+                                                    index = lineIdx++,
+                                                    count = totalLineItems.coerceAtLeast(1),
+                                                    modifier = Modifier.testTag("learn_row_count_chip_${row.index}")
+                                                )
+                                            }
+                                        }
+                                        if (showColsList) {
+                                            colDotCounts.forEach { col ->
+                                                val isSpot = !learnState.highlightedDotAxisIsRow && learnState.highlightedDotLineKey == col.lineKey
+                                                ExpressiveCheckableMenuItem(
+                                                    checked = isSpot,
+                                                    onCheckedChange = {
+                                                        viewModel.toggleHighlightedDotLine(isRow = false, lineKey = col.lineKey)
+                                                    },
+                                                    title = "Col ${col.index}  ·  ${col.dots.size} dot${if (col.dots.size == 1) "" else "s"}",
+                                                    titleFontFamily = RobotoMonoFontFamily,
+                                                    index = lineIdx++,
+                                                    count = totalLineItems.coerceAtLeast(1),
+                                                    modifier = Modifier.testTag("learn_col_count_chip_${col.index}")
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
+                    }
 
-                        // Spotlight readout or total summary pill
+                    // GREEN ZONE OPTIMIZED: Box Focus Grouped Menu Pill (replaces 104dp bottom Box Focus Card!)
+                    if (settings.boxPlayEnabled) {
+                        Box(modifier = Modifier.testTag("learn_box_menu_anchor")) {
+                            Surface(
+                                color = colorScheme.secondaryContainer,
+                                contentColor = colorScheme.onSecondaryContainer,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { boxMenuExpanded = true }
+                                    .testTag("learn_box_menu_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (learnState.boxLocked) Icons.Rounded.Lock else Icons.Rounded.CropFree,
+                                        contentDescription = "Box Focus options",
+                                        tint = colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = if (boxStrokeCount > 0) "Box · $boxStrokeCount" else "Box Focus",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .graphicsLayer { rotationZ = boxChevronRotation }
+                                    )
+                                }
+                            }
+
+                            DropdownMenuPopup(
+                                expanded = boxMenuExpanded,
+                                onDismissRequest = { boxMenuExpanded = false }
+                            ) {
+                                // Group 0: Box Actions (Replay, Center, Lock)
+                                DropdownMenuGroup(
+                                    shapes = MenuDefaults.groupShape(index = 0, count = 2),
+                                    containerColor = MenuDefaults.groupStandardContainerColor
+                                ) {
+                                    ExpressiveMenuGroupHeader("Box Controls")
+                                    ExpressiveCheckableMenuItem(
+                                        checked = learnState.boxLocked,
+                                        onCheckedChange = { viewModel.toggleBoxLocked() },
+                                        title = "Lock Position",
+                                        supportingText = if (learnState.boxLocked) "Box frame is locked" else "Prevent accidental drag",
+                                        index = 0,
+                                        count = 3,
+                                        leadingIcon = Icons.Rounded.LockOpen,
+                                        checkedLeadingIcon = Icons.Rounded.Lock
+                                    )
+                                    ExpressiveActionMenuItem(
+                                        title = "Replay Box Strokes",
+                                        supportingText = "Animate active region",
+                                        index = 1,
+                                        count = 3,
+                                        leadingIcon = Icons.Rounded.Replay,
+                                        onClick = {
+                                            boxMenuExpanded = false
+                                            viewModel.replayBoxPlay()
+                                        },
+                                        modifier = Modifier.testTag("learn_box_replay_button")
+                                    )
+                                    ExpressiveActionMenuItem(
+                                        title = "Center Box",
+                                        supportingText = "Align box to Kolam center",
+                                        index = 2,
+                                        count = 3,
+                                        leadingIcon = Icons.Rounded.CropFree,
+                                        onClick = {
+                                            boxMenuExpanded = false
+                                            viewModel.centerBoxOnDesign()
+                                        },
+                                        modifier = Modifier.testTag("learn_box_center_button")
+                                    )
+                                }
+
+                                Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+
+                                // Group 1: Outside Dimming Slider + Turn Off
+                                DropdownMenuGroup(
+                                    shapes = MenuDefaults.groupShape(index = 1, count = 2),
+                                    containerColor = MenuDefaults.groupStandardContainerColor
+                                ) {
+                                    ExpressiveMenuGroupHeader("Outside Dim")
+                                    Column(
+                                        modifier = Modifier
+                                            .widthIn(min = 216.dp)
+                                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Outside Opacity · ${(settings.boxOutsideOpacity * 100).roundToInt()}%",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colorScheme.onSurfaceVariant
+                                        )
+                                        Slider(
+                                            value = settings.boxOutsideOpacity,
+                                            onValueChange = { v ->
+                                                viewModel.updateSettings { it.copy(boxOutsideOpacity = v.coerceIn(0f, 0.5f)) }
+                                            },
+                                            valueRange = 0f..0.5f,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = colorScheme.primary,
+                                                activeTrackColor = colorScheme.primary,
+                                                inactiveTrackColor = colorScheme.surfaceContainerHighest
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(28.dp)
+                                        )
+                                    }
+                                    ExpressiveActionMenuItem(
+                                        title = "Turn Off Box Focus",
+                                        index = 0,
+                                        count = 1,
+                                        leadingIcon = Icons.Rounded.Close,
+                                        isDestructive = true,
+                                        onClick = {
+                                            boxMenuExpanded = false
+                                            viewModel.toggleBoxPlayQuick()
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (learnState.isHoldingFullPreview) {
                         Surface(
-                            color = if (activeSpotlightText != null) colorScheme.tertiaryContainer else colorScheme.surfaceContainer,
-                            shape = CircleShape
+                            color = colorScheme.primaryContainer,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { viewModel.setHoldingFullPreview(false) }
+                                .testTag("learn_hold_preview_badge")
                         ) {
                             Text(
-                                text = activeSpotlightText
-                                    ?: "${rowDotCounts.size}R × ${colDotCounts.size}C · ${design.dots.size} Pulli",
+                                text = "Full Preview · Tap to exit",
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (activeSpotlightText != null) colorScheme.onTertiaryContainer else colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                color = colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
-                        }
-
-                        // Tappable Row count chips (e.g., R1: 5)
-                        if (learnState.dotCountMode == LearnDotCountMode.ROWS || learnState.dotCountMode == LearnDotCountMode.BOTH) {
-                            rowDotCounts.forEach { row ->
-                                val isSpot = learnState.highlightedDotAxisIsRow && learnState.highlightedDotLineKey == row.lineKey
-                                Surface(
-                                    color = if (isSpot) colorScheme.primary else colorScheme.surfaceContainerHigh,
-                                    contentColor = if (isSpot) colorScheme.onPrimary else colorScheme.onSurface,
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(
-                                        width = 1.dp,
-                                        color = if (isSpot) colorScheme.primary else colorScheme.primary.copy(alpha = 0.35f)
-                                    ),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { viewModel.toggleHighlightedDotLine(isRow = true, lineKey = row.lineKey) }
-                                        .testTag("learn_row_count_chip_${row.index}")
-                                ) {
-                                    Text(
-                                        text = "R${row.index}: ${row.dots.size}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = RobotoMonoFontFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        // Tappable Column count chips (e.g., C1: 5)
-                        if (learnState.dotCountMode == LearnDotCountMode.COLUMNS || learnState.dotCountMode == LearnDotCountMode.BOTH) {
-                            colDotCounts.forEach { col ->
-                                val isSpot = !learnState.highlightedDotAxisIsRow && learnState.highlightedDotLineKey == col.lineKey
-                                Surface(
-                                    color = if (isSpot) EmeraldAligned else colorScheme.surfaceContainerHigh,
-                                    contentColor = if (isSpot) Color.White else colorScheme.onSurface,
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(
-                                        width = 1.dp,
-                                        color = if (isSpot) EmeraldAligned else EmeraldAligned.copy(alpha = 0.45f)
-                                    ),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { viewModel.toggleHighlightedDotLine(isRow = false, lineKey = col.lineKey) }
-                                        .testTag("learn_col_count_chip_${col.index}")
-                                ) {
-                                    Text(
-                                        text = "C${col.index}: ${col.dots.size}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = RobotoMonoFontFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        // Dismiss Dot Counter button
-                        Surface(
-                            color = colorScheme.surfaceContainerHigh,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .clickable { viewModel.setLearnDotCountMode(LearnDotCountMode.OFF) }
-                                .testTag("learn_dot_count_close_btn")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Hide dot counts",
-                                    tint = colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
                         }
                     }
                 }
@@ -1077,7 +1311,7 @@ fun LearnScreen(
         }
         }
 
-        // Bottom Controls (Box Play Card + Step Scrubber + Media Playback Bar)
+        // Bottom Controls (Step Scrubber + Media Playback Bar — Box Focus moved to M3 Expressive Grouped Menu)
         AnimatedVisibility(
             visible = !showExplore,
             enter = M3Motion.panelEnter(motionScheme, Alignment.Bottom),
@@ -1088,15 +1322,16 @@ fun LearnScreen(
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 4.dp else 8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 4.dp else 6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onSizeChanged { measuredBottomOverlayPx = it.height }
                     .navigationBarsPadding()
                     .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                     .padding(bottomNavInsetPadding)
                     .padding(
                         horizontal = 12.dp,
-                        vertical = if (isCompactHeight) 4.dp else if (learnState.hideUi) 10.dp else 8.dp
+                        vertical = if (isCompactHeight) 4.dp else if (learnState.hideUi) 8.dp else 5.dp
                     )
             ) {
                 if (tracePracticeState.enabled) {
@@ -1114,212 +1349,6 @@ fun LearnScreen(
                         onExitTrace = { viewModel.setTracePracticeEnabled(false) }
                     )
                 } else {
-                AnimatedVisibility(
-                    visible = settings.boxPlayEnabled && !learnState.hideUi,
-                    enter = M3Motion.panelEnter(motionScheme, Alignment.Bottom),
-                    exit = M3Motion.panelExit(motionScheme, Alignment.Bottom)
-                ) {
-                    val boxStrokeCount = remember(
-                        geometry,
-                        learnState.boxCenterX,
-                        learnState.boxCenterY,
-                        learnState.boxHalfSizeGrid,
-                        design.rotationDegrees
-                    ) {
-                        BoxPlayEngine.buildBoxPlayPlan(
-                            geometry = geometry,
-                            boxCenterX = learnState.boxCenterX,
-                            boxCenterY = learnState.boxCenterY,
-                            boxHalfSizeGrid = learnState.boxHalfSizeGrid,
-                            rotationDegrees = design.rotationDegrees
-                        ).runs.size
-                    }
-                    if (isCompactHeight) {
-                        // Single-row sleek Box Focus bar in landscape so it never crowds the canvas
-                        Surface(
-                            color = panelSurfaceColor,
-                            contentColor = colorScheme.onSurface,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, borderStrokeColor),
-                            tonalElevation = if (transparentTheme) 0.dp else 3.dp,
-                            modifier = Modifier
-                                .widthIn(max = 680.dp)
-                                .fillMaxWidth()
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CropFree,
-                                    contentDescription = "Box focus",
-                                    tint = colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = if (boxStrokeCount > 0) "Focus · $boxStrokeCount" else "Empty",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colorScheme.onSurface,
-                                    maxLines = 1
-                                )
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { viewModel.replayBoxPlay() },
-                                    label = { Text("Replay", style = MaterialTheme.typography.labelSmall, maxLines = 1) },
-                                    leadingIcon = { Icon(Icons.Rounded.Replay, contentDescription = "Replay box strokes", modifier = Modifier.size(13.dp)) },
-                                    modifier = Modifier.height(28.dp).testTag("learn_box_replay_button")
-                                )
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { viewModel.centerBoxOnDesign() },
-                                    label = { Text("Center", style = MaterialTheme.typography.labelSmall, maxLines = 1) },
-                                    modifier = Modifier.height(28.dp).testTag("learn_box_center_button")
-                                )
-                                FilterChip(
-                                    selected = learnState.boxLocked,
-                                    onClick = { viewModel.toggleBoxLocked() },
-                                    label = { Text(if (learnState.boxLocked) "Locked" else "Lock", style = MaterialTheme.typography.labelSmall, maxLines = 1) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (learnState.boxLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                                            contentDescription = "Lock box",
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    },
-                                    modifier = Modifier.height(28.dp)
-                                )
-                                Text(
-                                    text = "Dim ${(settings.boxOutsideOpacity * 100).roundToInt()}%",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                                Slider(
-                                    value = settings.boxOutsideOpacity,
-                                    onValueChange = { v ->
-                                        viewModel.updateSettings { it.copy(boxOutsideOpacity = v.coerceIn(0f, 0.5f)) }
-                                    },
-                                    valueRange = 0f..0.5f,
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = colorScheme.primary,
-                                        activeTrackColor = colorScheme.primary,
-                                        inactiveTrackColor = colorScheme.surfaceContainerHighest
-                                    ),
-                                    modifier = Modifier
-                                        .width(96.dp)
-                                        .height(24.dp)
-                                )
-                            }
-                        }
-                    } else {
-                        Surface(
-                            color = panelSurfaceColor,
-                            contentColor = colorScheme.onSurface,
-                            shape = MaterialTheme.shapes.large,
-                            border = BorderStroke(1.dp, borderStrokeColor),
-                            tonalElevation = if (transparentTheme) 0.dp else 3.dp,
-                            modifier = Modifier
-                                .widthIn(max = 560.dp)
-                                .fillMaxWidth()
-                        ) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(7.dp),
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    M3IconBadge(
-                                        icon = Icons.Rounded.CropFree,
-                                        contentDescription = "Box focus",
-                                        containerColor = colorScheme.primaryContainer,
-                                        contentColor = colorScheme.onPrimaryContainer,
-                                        size = 30.dp,
-                                        iconSize = 16.dp
-                                    )
-                                    Text(
-                                        text = if (boxStrokeCount > 0) "Focus · $boxStrokeCount" else "Focus · Empty",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = colorScheme.onSurface,
-                                        maxLines = 1,
-                                        modifier = Modifier.weight(1f)
-                                    )
-
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = { viewModel.replayBoxPlay() },
-                                        label = { Text("Replay", style = MaterialTheme.typography.labelSmall, maxLines = 1) },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.Replay, contentDescription = "Replay box strokes", modifier = Modifier.size(14.dp))
-                                        },
-                                        modifier = Modifier
-                                            .height(30.dp)
-                                            .testTag("learn_box_replay_button")
-                                    )
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = { viewModel.centerBoxOnDesign() },
-                                        label = { Text("Center", style = MaterialTheme.typography.labelSmall, maxLines = 1) },
-                                        modifier = Modifier
-                                            .height(30.dp)
-                                            .testTag("learn_box_center_button")
-                                    )
-                                    FilterChip(
-                                        selected = learnState.boxLocked,
-                                        onClick = { viewModel.toggleBoxLocked() },
-                                        label = {
-                                            Text(
-                                                text = if (learnState.boxLocked) "Locked" else "Lock",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                maxLines = 1
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = if (learnState.boxLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                                                contentDescription = "Lock box",
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                        },
-                                        modifier = Modifier.height(30.dp)
-                                    )
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "Outside ${(settings.boxOutsideOpacity * 100).roundToInt()}%",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.width(84.dp)
-                                    )
-                                    Slider(
-                                        value = settings.boxOutsideOpacity,
-                                        onValueChange = { v ->
-                                            viewModel.updateSettings { it.copy(boxOutsideOpacity = v.coerceIn(0f, 0.5f)) }
-                                        },
-                                        valueRange = 0f..0.5f,
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = colorScheme.primary,
-                                            activeTrackColor = colorScheme.primary,
-                                            inactiveTrackColor = colorScheme.surfaceContainerHighest
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(26.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
                 if (isCompactHeight) {
                     // Unified single-row landscape playback pill (combines Media Dock + Step Scrubber into ~52.dp height)
                     val favScale by animateFloatAsState(
@@ -1520,9 +1549,14 @@ fun LearnScreen(
                     }
                 } else {
                     if (settings.compactStepBar) {
+                        var stepMenuExpanded by remember { mutableStateOf(false) }
+                        val currentStepDisplay = (learnState.progress * totalParts)
+                            .roundToInt()
+                            .coerceIn(0, totalParts)
+
                         Surface(
                             color = panelSurfaceColor,
-                            shape = MaterialTheme.shapes.large,
+                            shape = CircleShape,
                             border = BorderStroke(1.dp, borderStrokeColor),
                             tonalElevation = if (transparentTheme) 0.dp else 3.dp,
                             modifier = Modifier
@@ -1531,35 +1565,45 @@ fun LearnScreen(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                             ) {
+                                // Clear Step X/N Pill (tap resets cleanly to Step 0)
                                 Surface(
-                                    color = chipSurfaceColor,
+                                    color = if (currentStepDisplay > 0) colorScheme.primaryContainer.copy(alpha = 0.72f) else chipSurfaceColor,
                                     shape = CircleShape,
                                     border = BorderStroke(1.dp, borderStrokeColor),
                                     modifier = Modifier
-                                        .size(32.dp)
+                                        .height(32.dp)
                                         .clip(CircleShape)
                                         .clickable { viewModel.resetProgressToZero() }
                                         .testTag("learn_reset_zero")
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text("0", style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurface)
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 9.dp)
+                                    ) {
+                                        Text(
+                                            text = "$currentStepDisplay/$totalParts",
+                                            style = MaterialTheme.typography.labelSmallEmphasized,
+                                            fontFamily = RobotoMonoFontFamily,
+                                            color = if (currentStepDisplay > 0) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                                            maxLines = 1
+                                        )
                                     }
                                 }
 
                                 IconButton(
                                     onClick = { viewModel.stepBackward() },
                                     modifier = Modifier
-                                        .size(36.dp)
+                                        .size(34.dp)
                                         .testTag("learn_step_minus")
                                 ) {
                                     Icon(
                                         Icons.Rounded.Remove,
-                                        contentDescription = "Previous part",
+                                        contentDescription = "Previous step",
                                         tint = colorScheme.onSurface,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(17.dp)
                                     )
                                 }
 
@@ -1580,52 +1624,181 @@ fun LearnScreen(
                                 IconButton(
                                     onClick = { viewModel.stepForward() },
                                     modifier = Modifier
-                                        .size(36.dp)
+                                        .size(34.dp)
                                         .testTag("learn_step_plus")
                                 ) {
                                     Icon(
                                         Icons.Rounded.Add,
-                                        contentDescription = "Next part",
+                                        contentDescription = "Next step",
                                         tint = colorScheme.onSurface,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(17.dp)
                                     )
                                 }
 
+                                // One-tap Replay Current Step button
+                                IconButton(
+                                    onClick = { viewModel.replayCurrentStep() },
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .testTag("learn_replay_step_button")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Replay,
+                                        contentDescription = "Replay current step",
+                                        tint = colorScheme.primary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+
+                                // Inline M3 Expressive Grouped Step Options Menu (no need to leave Learn for Settings!)
                                 val modeBadge = when (settings.stepDivisionMode) {
                                     StepDivisionMode.DIVIDE_EACH_STROKE -> "÷${settings.stepDivideEachCount}"
                                     StepDivisionMode.DIVIDE_FULL_DESIGN -> "${settings.stepDivideFullCount}P"
                                 }
-                                Surface(
-                                    color = colorScheme.secondaryContainer,
-                                    shape = MaterialTheme.shapes.small,
-                                    modifier = Modifier
-                                        .clip(MaterialTheme.shapes.small)
-                                        .clickable { viewModel.setShowSettingsSheet(true) }
-                                ) {
-                                    Text(
-                                        text = modeBadge,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colorScheme.onSecondaryContainer,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                    )
+                                Box(modifier = Modifier.testTag("learn_step_options_anchor")) {
+                                    Surface(
+                                        color = if (stepMenuExpanded || settings.autoStopAtPart) {
+                                            colorScheme.primaryContainer
+                                        } else {
+                                            colorScheme.secondaryContainer
+                                        },
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.30f)),
+                                        modifier = Modifier
+                                            .height(32.dp)
+                                            .clip(CircleShape)
+                                            .clickable { stepMenuExpanded = !stepMenuExpanded }
+                                            .testTag("learn_step_division_badge")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            modifier = Modifier.padding(horizontal = 9.dp)
+                                        ) {
+                                            Text(
+                                                text = modeBadge,
+                                                style = MaterialTheme.typography.labelSmallEmphasized,
+                                                fontFamily = RobotoMonoFontFamily,
+                                                color = if (stepMenuExpanded || settings.autoStopAtPart) {
+                                                    colorScheme.onPrimaryContainer
+                                                } else {
+                                                    colorScheme.onSecondaryContainer
+                                                },
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+
+                                    DropdownMenuPopup(
+                                        expanded = stepMenuExpanded,
+                                        onDismissRequest = { stepMenuExpanded = false }
+                                    ) {
+                                        // Group 0: Step Guidance Toggles
+                                        DropdownMenuGroup(
+                                            shapes = MenuDefaults.groupShape(index = 0, count = 2),
+                                            containerColor = MenuDefaults.groupStandardContainerColor
+                                        ) {
+                                            ExpressiveMenuGroupHeader("Step Guidance")
+                                            ExpressiveCheckableMenuItem(
+                                                checked = settings.autoStopAtPart,
+                                                onCheckedChange = { checked ->
+                                                    viewModel.updateSettings { it.copy(autoStopAtPart = checked) }
+                                                },
+                                                title = "Auto-Pause Each Step",
+                                                supportingText = "Stop automatically at every step",
+                                                index = 0,
+                                                count = 3,
+                                                leadingIcon = Icons.Rounded.Pause,
+                                                modifier = Modifier.testTag("learn_step_auto_pause_toggle")
+                                            )
+                                            ExpressiveCheckableMenuItem(
+                                                checked = learnState.ghostGuideEnabled,
+                                                onCheckedChange = { viewModel.toggleGhostGuide() },
+                                                title = "Ghost Blueprint",
+                                                supportingText = "Show faint upcoming path ahead",
+                                                index = 1,
+                                                count = 3,
+                                                leadingIcon = Icons.Rounded.Visibility,
+                                                modifier = Modifier.testTag("learn_step_ghost_toggle")
+                                            )
+                                            ExpressiveCheckableMenuItem(
+                                                checked = learnState.highlightActiveStep,
+                                                onCheckedChange = { viewModel.toggleHighlightActiveStep() },
+                                                title = "Active Step Spotlight",
+                                                supportingText = "Highlight only current step curve",
+                                                index = 2,
+                                                count = 3,
+                                                leadingIcon = Icons.Rounded.AutoAwesome,
+                                                modifier = Modifier.testTag("learn_step_spotlight_toggle")
+                                            )
+                                        }
+
+                                        Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+
+                                        // Group 1: Quick Step Division Presets
+                                        DropdownMenuGroup(
+                                            shapes = MenuDefaults.groupShape(index = 1, count = 2),
+                                            containerColor = MenuDefaults.groupStandardContainerColor
+                                        ) {
+                                            ExpressiveMenuGroupHeader("Step Size")
+                                            val quickDivisions = listOf(
+                                                Triple("Stroke ÷1", StepDivisionMode.DIVIDE_EACH_STROKE, 1),
+                                                Triple("Stroke ÷2", StepDivisionMode.DIVIDE_EACH_STROKE, 2),
+                                                Triple("Stroke ÷4", StepDivisionMode.DIVIDE_EACH_STROKE, 4),
+                                                Triple("Full 8 Parts", StepDivisionMode.DIVIDE_FULL_DESIGN, 8),
+                                                Triple("Full 12 Parts", StepDivisionMode.DIVIDE_FULL_DESIGN, 12)
+                                            )
+                                            quickDivisions.forEachIndexed { idx, (label, mode, countVal) ->
+                                                val isSelected = settings.stepDivisionMode == mode &&
+                                                    if (mode == StepDivisionMode.DIVIDE_EACH_STROKE) {
+                                                        settings.stepDivideEachCount == countVal
+                                                    } else {
+                                                        settings.stepDivideFullCount == countVal
+                                                    }
+                                                ExpressiveCheckableMenuItem(
+                                                    checked = isSelected,
+                                                    onCheckedChange = {
+                                                        viewModel.updateSettings {
+                                                            if (mode == StepDivisionMode.DIVIDE_EACH_STROKE) {
+                                                                it.copy(stepDivisionMode = mode, stepDivideEachCount = countVal)
+                                                            } else {
+                                                                it.copy(stepDivisionMode = mode, stepDivideFullCount = countVal)
+                                                            }
+                                                        }
+                                                    },
+                                                    title = label,
+                                                    supportingText = if (mode == StepDivisionMode.DIVIDE_EACH_STROKE) "Split each loop" else "Split whole design",
+                                                    index = idx,
+                                                    count = quickDivisions.size,
+                                                    leadingIcon = Icons.Rounded.Tune,
+                                                    modifier = Modifier.testTag("learn_step_div_${mode.name.lowercase()}_$countVal")
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // Bottom Media Dock
+                    // Stitch Full-Width Floating Playback Pill Bar (aligned with scrubber & bottom nav dock)
                     Surface(
                         color = panelSurfaceColor,
                         shape = RoundedCornerShape(28.dp),
                         border = BorderStroke(1.dp, borderStrokeColor),
                         tonalElevation = if (transparentTheme) 0.dp else 4.dp,
-                        modifier = Modifier.m3SpringBounds()
+                        shadowElevation = if (transparentTheme) 2.dp else 6.dp,
+                        modifier = Modifier
+                            .widthIn(max = 560.dp)
+                            .fillMaxWidth()
+                            .m3SpringBounds()
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
                         ) {
                             FilledTonalIconToggleButton(
                                 checked = learnState.hideUi,
@@ -1668,7 +1841,7 @@ fun LearnScreen(
                                 onClick = { viewModel.togglePlayPause() },
                                 containerColor = colorScheme.primary,
                                 contentColor = colorScheme.onPrimary,
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
                                     .size(56.dp)
                                     .m3SpringPress()
@@ -1701,31 +1874,41 @@ fun LearnScreen(
                                 animationSpec = motionScheme.fastSpatialSpec(),
                                 label = "learn_fav_scale"
                             )
-                            FilledTonalIconToggleButton(
-                                checked = design.isFavorite,
-                                onCheckedChange = { viewModel.toggleActiveFavorite() },
-                                shapes = IconButtonDefaults.toggleableShapes(),
-                                colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
-                                    containerColor = chipSurfaceColor,
-                                    contentColor = colorScheme.onSurfaceVariant,
-                                    checkedContainerColor = colorScheme.secondaryContainer,
-                                    checkedContentColor = colorScheme.primary
-                                ),
+                            val favBg by animateColorAsState(
+                                targetValue = if (design.isFavorite) colorScheme.secondaryContainer else chipSurfaceColor,
+                                animationSpec = motionScheme.fastEffectsSpec(),
+                                label = "learn_fav_bg"
+                            )
+                            val favFg by animateColorAsState(
+                                targetValue = if (design.isFavorite) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                animationSpec = motionScheme.fastEffectsSpec(),
+                                label = "learn_fav_fg"
+                            )
+                            Surface(
+                                onClick = { viewModel.toggleActiveFavorite() },
+                                color = favBg,
+                                contentColor = favFg,
+                                shape = RoundedCornerShape(16.dp),
+                                border = if (design.isFavorite) {
+                                    BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f))
+                                } else null,
                                 modifier = Modifier
                                     .size(48.dp)
                                     .m3SpringPress()
                                     .testTag("learn_favorite_button")
                             ) {
-                                Icon(
-                                    imageVector = if (design.isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                                    contentDescription = "Favorite pattern",
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .graphicsLayer {
-                                            scaleX = favScale
-                                            scaleY = favScale
-                                        }
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (design.isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                                        contentDescription = "Favorite pattern",
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .graphicsLayer {
+                                                scaleX = favScale
+                                                scaleY = favScale
+                                            }
+                                    )
+                                }
                             }
                         }
                     }

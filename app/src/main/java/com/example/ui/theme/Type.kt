@@ -9,19 +9,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-val PlusJakartaSansFontFamily = FontFamily(
-    Font(R.font.space_grotesk, FontWeight.Normal),
-    Font(R.font.space_grotesk, FontWeight.Medium),
-    Font(R.font.space_grotesk, FontWeight.SemiBold),
-    Font(R.font.space_grotesk, FontWeight.Bold)
+val OutfitFontFamily = FontFamily(
+    Font(R.font.outfit, FontWeight.Normal),
+    Font(R.font.outfit, FontWeight.Medium),
+    Font(R.font.outfit, FontWeight.SemiBold),
+    Font(R.font.outfit, FontWeight.Bold)
 )
 
-val InterFontFamily = FontFamily(
-    Font(R.font.roboto, FontWeight.Normal),
-    Font(R.font.roboto, FontWeight.Medium),
-    Font(R.font.roboto, FontWeight.SemiBold),
-    Font(R.font.roboto, FontWeight.Bold)
+val UbuntuFontFamily = FontFamily(
+    Font(R.font.ubuntu, FontWeight.Normal),
+    Font(R.font.ubuntu, FontWeight.Medium),
+    Font(R.font.ubuntu, FontWeight.SemiBold),
+    Font(R.font.ubuntu, FontWeight.Bold)
 )
+
+// Backwards-compatible aliases mapped to Stitch Outfit & Ubuntu families
+val PlusJakartaSansFontFamily = OutfitFontFamily
+val InterFontFamily = UbuntuFontFamily
 
 val RobotoMonoFontFamily = FontFamily(
     Font(R.font.roboto_mono, FontWeight.Normal),
@@ -31,8 +35,8 @@ val RobotoMonoFontFamily = FontFamily(
 )
 
 /**
- * Orion Material 3 Expressive Typography scale across all 15 base slots
- * AND all 15 *Emphasized slots (weights 400, 500, 600, 700).
+ * Kolam Studio Material 3 Expressive Typography scale (Google Stitch)
+ * Outfit for Display/Headline/Title/Label, Ubuntu for Body, Roboto Mono for numeric readouts.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 val Typography = Typography(

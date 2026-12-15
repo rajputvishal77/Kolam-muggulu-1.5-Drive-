@@ -9,6 +9,7 @@ import com.example.engine.GridPoint
 import com.example.engine.KolamColorMode
 import com.example.engine.KolamDesign
 import com.example.engine.LoopHandleKey
+import com.example.engine.MarkerBrushStyle
 import com.example.engine.PrastaramEngine
 import org.json.JSONArray
 import org.json.JSONObject
@@ -99,6 +100,12 @@ object KolamJsonCodec {
             if (s.isClosed) {
                 obj.put("closed", true)
             }
+            if (s.brushStyle != MarkerBrushStyle.INK) {
+                obj.put("bs", s.brushStyle.name)
+            }
+            if (s.opacity < 0.995f) {
+                obj.put("op", s.opacity.toDouble())
+            }
             val ptsArr = JSONArray()
             for (p in s.points) {
                 val pArr = JSONArray()
@@ -164,7 +171,9 @@ object KolamJsonCodec {
                                 points = pts,
                                 colorHex = obj.optString("c", fallbackColorHex).ifBlank { fallbackColorHex },
                                 widthDp = obj.optDouble("w", 11.0).toFloat().coerceIn(3f, 24f),
-                                isClosed = obj.optBoolean("closed", false)
+                                isClosed = obj.optBoolean("closed", false),
+                                brushStyle = MarkerBrushStyle.fromName(obj.optString("bs", "INK")),
+                                opacity = obj.optDouble("op", 1.0).toFloat().coerceIn(0.2f, 1f)
                             )
                         )
                     }

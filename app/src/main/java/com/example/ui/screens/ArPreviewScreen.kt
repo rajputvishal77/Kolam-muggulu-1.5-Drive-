@@ -81,19 +81,25 @@ import androidx.compose.material.icons.rounded.Landscape
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Opacity
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.ZoomOutMap
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -102,6 +108,7 @@ import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
@@ -157,6 +164,9 @@ import com.example.ui.KolamViewModel
 import com.example.ui.components.AugmentedRealityCamera
 import com.example.ui.components.DetectedSurfaceType
 import com.example.ui.components.ExploreDesignThumbnail
+import com.example.ui.components.ExpressiveActionMenuItem
+import com.example.ui.components.ExpressiveCheckableMenuItem
+import com.example.ui.components.ExpressiveMenuGroupHeader
 import com.example.ui.components.PhotoEditorDialog
 import com.example.ui.components.Pure3dModelPreviewAndSaveDialog
 import com.example.ui.components.Pure3dPhotoPrepareDialog
@@ -166,6 +176,7 @@ import com.example.ui.theme.KolamStudioTheme
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.M3IconBadge
 import com.example.ui.theme.M3Motion
+import com.example.ui.theme.RobotoMonoFontFamily
 import com.example.ui.theme.StageCharcoal
 import com.example.ui.theme.StatusCaution
 import com.example.ui.theme.StatusSafe
@@ -433,267 +444,347 @@ fun ArPreviewScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // 2. Floating Top AR Toolbar + Status Banner + Layer Strip (no opaque divider gap)
+        // 2. Stitch Minimal Floating Top Bar: Emerald Status Pill + Circular Surface/Reset/Menu Buttons
         if (!arState.hideUi) {
+            var arMenuExpanded by remember { mutableStateOf(false) }
+            val isDetected = arState.detectedSurfaceType != DetectedSurfaceType.SCANNING
+            val isEmeraldLocked = !settings.arFreeOverlayMode && (
+                arState.surfaceLocked ||
+                    (arState.autoDetectEnabled && isDetected && arState.detectedConfidence >= 0.45f)
+                )
+            val surfaceLabel = if (activeIsFloor3d) "Floor" else "Wall"
+            val compactStatusText = when {
+                settings.arFreeOverlayMode && selectedPhotoBitmap == null && !arState.useCourtyardFallback ->
+                    "Free Overlay"
+                arState.surfaceLocked -> "$surfaceLabel Locked"
+                showStatusBanner -> arState.detectedStatusLabel
+                isDetected -> "$surfaceLabel Ready"
+                else -> "Scanning $surfaceLabel…"
+            }
+
             Column(
-                verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 4.dp else 6.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 8.dp),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
+                    .statusBarsPadding()
                     .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
-                    .padding(horizontal = 10.dp, vertical = if (isCompactHeight) 4.dp else 6.dp)
+                    .padding(horizontal = 16.dp, vertical = if (isCompactHeight) 6.dp else 12.dp)
             ) {
-                Surface(
-                    color = colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
-                    shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                    tonalElevation = 3.dp,
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ar_top_tools_row")
                 ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 4.dp else 6.dp),
+                    // Left: Stitch Emerald Monospace Status Pill (tap to lock/unlock)
+                    Surface(
+                        onClick = { viewModel.toggleArSurfaceLock() },
+                        color = if (isEmeraldLocked) {
+                            colorScheme.tertiaryContainer.copy(alpha = 0.94f)
+                        } else {
+                            colorScheme.surfaceContainerLow.copy(alpha = 0.94f)
+                        },
+                        contentColor = if (isEmeraldLocked) {
+                            colorScheme.onTertiaryContainer
+                        } else {
+                            colorScheme.onSurface
+                        },
+                        shape = CircleShape,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isEmeraldLocked) {
+                                colorScheme.tertiary.copy(alpha = 0.60f)
+                            } else {
+                                colorScheme.outlineVariant
+                            }
+                        ),
+                        tonalElevation = 4.dp,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = if (isCompactHeight) 4.dp else 8.dp)
+                            .heightIn(min = 38.dp)
+                            .weight(1f, fill = false)
+                            .m3SpringPress(0.97f)
+                            .testTag("ar_surface_status_pill")
                     ) {
-                    LazyRow(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ar_top_tools_row")
-                    ) {
-                        item(key = "floor_wall") {
-                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                listOf(
-                                    Triple("Floor", true, "ar_mode_floor"),
-                                    Triple("Wall", false, "ar_mode_wall")
-                                ).forEachIndexed { idx, (label, isFloorMode, tag) ->
-                                    val isSelected = activeIsFloor3d == isFloorMode
-                                    val segShape = rememberAnimatedSegmentedHorizontalShape(idx, 2, isSelected)
-                                    val segBg by animateColorAsState(
-                                        targetValue = if (isSelected) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh,
-                                        animationSpec = motionScheme.fastEffectsSpec(),
-                                        label = "ar_plane_bg_$idx"
-                                    )
-                                    val segFg by animateColorAsState(
-                                        targetValue = if (isSelected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
-                                        animationSpec = motionScheme.fastEffectsSpec(),
-                                        label = "ar_plane_fg_$idx"
-                                    )
-                                    Surface(
-                                        color = segBg,
-                                        contentColor = segFg,
-                                        shape = segShape,
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .m3SpringPress()
-                                            .clip(segShape)
-                                            .clickable { viewModel.setArFloorMode(isFloorMode) }
-                                            .testTag(tag)
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                                        ) {
-                                            Text(
-                                                text = label,
-                                                style = if (isSelected) MaterialTheme.typography.labelMediumEmphasized else MaterialTheme.typography.labelMedium
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        item(key = "surface_lock") {
-                            ArIconCircleButton(
-                                icon = if (arState.surfaceLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                                contentDescription = if (arState.surfaceLocked) "Unlock surface spot" else "Lock detected surface spot",
-                                active = arState.surfaceLocked,
-                                testTag = "ar_surface_lock_toggle",
-                                onClick = { viewModel.toggleArSurfaceLock() }
-                            )
-                        }
-
-                        if (cameraHasFlash && !useFrontCamera && !arState.useCourtyardFallback && selectedPhotoBitmap == null) {
-                            item(key = "flash") {
-                                ArIconCircleButton(
-                                    icon = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                                    contentDescription = "Toggle camera flashlight",
-                                    active = torchEnabled,
-                                    testTag = "ar_torch_toggle",
-                                    onClick = { torchEnabled = !torchEnabled }
-                                )
-                            }
-                        }
-
-                        if (hasCameraPermission && !arState.useCourtyardFallback && selectedPhotoBitmap == null) {
-                            item(key = "camera_switch") {
-                                ArIconCircleButton(
-                                    icon = Icons.Rounded.Cameraswitch,
-                                    contentDescription = "Switch front or back camera",
-                                    active = useFrontCamera,
-                                    testTag = "ar_camera_switch",
-                                    onClick = {
-                                        useFrontCamera = !useFrontCamera
-                                        if (useFrontCamera) torchEnabled = false
-                                    }
-                                )
-                            }
-                        }
-
-                        item(key = "camera_courtyard") {
-                            ArIconCircleButton(
-                                icon = if (arState.useCourtyardFallback) Icons.Rounded.CameraAlt else Icons.Rounded.Landscape,
-                                contentDescription = "Toggle live camera or courtyard",
-                                active = arState.useCourtyardFallback,
-                                testTag = "ar_source_toggle",
-                                onClick = {
-                                    if (hasCameraPermission && !arState.useCourtyardFallback && arState.customPhotoUri == null) {
-                                        viewModel.setArCourtyardFallback(true)
-                                    } else if (hasCameraPermission) {
-                                        viewModel.setArCourtyardFallback(false)
-                                        viewModel.setArPhotoUri(null)
-                                    } else {
-                                        cameraPermLauncher.launch(Manifest.permission.CAMERA)
-                                    }
-                                }
-                            )
-                        }
-
-                        item(key = "backdrop_photo") {
-                            ArIconCircleButton(
-                                icon = Icons.Rounded.PhotoLibrary,
-                                contentDescription = "Pick photo background from Google Photos",
-                                active = arState.customPhotoUri != null,
-                                testTag = "ar_photo_picker",
-                                onClick = {
-                                    photoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                }
-                            )
-                        }
-
-                        item(key = "hide_ui") {
-                            ArIconCircleButton(
-                                icon = Icons.Rounded.VisibilityOff,
-                                contentDescription = "Hide AR controls",
-                                active = false,
-                                testTag = "ar_hide_ui",
-                                onClick = { viewModel.toggleArHideUi() }
-                            )
-                        }
-                    }
-
-                    AnimatedVisibility(
-                        visible = showStatusBanner && !isCompactHeight,
-                        enter = M3Motion.panelEnter(motionScheme, Alignment.Top),
-                        exit = M3Motion.panelExit(motionScheme, Alignment.Top)
-                    ) {
-                        val isDetected = arState.detectedSurfaceType != DetectedSurfaceType.SCANNING
-                        val statusTintTarget = when {
-                            settings.arFreeOverlayMode -> StatusCaution
-                            arState.surfaceLocked -> colorScheme.primary
-                            arState.autoDetectEnabled && isDetected && arState.detectedConfidence >= 0.45f ->
-                                if (isDarkTheme) StatusSafe else EmeraldAlignedDark
-                            arState.autoDetectEnabled -> StatusCaution
-                            else -> colorScheme.onSurfaceVariant
-                        }
-                        val statusTint by animateColorAsState(
-                            targetValue = statusTintTarget,
-                            animationSpec = motionScheme.fastEffectsSpec(),
-                            label = "ar_status_tint"
-                        )
-                        val statusText = when {
-                            settings.arFreeOverlayMode && selectedPhotoBitmap == null && !arState.useCourtyardFallback ->
-                                "Free Overlay · Drag to move"
-                            !arState.surfaceLocked && arState.autoDetectEnabled ->
-                                "${arState.detectedStatusLabel} · Drag to move"
-                            else -> arState.detectedStatusLabel
-                        }
-                        Surface(
-                            color = colorScheme.surfaceContainer,
-                            shape = MaterialTheme.shapes.large,
-                            border = BorderStroke(1.dp, statusTint.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
-                                .heightIn(min = 48.dp)
-                                .m3SpringPress(0.98f)
-                                .clip(MaterialTheme.shapes.large)
-                                .clickable { viewModel.toggleArSurfaceLock() }
-                                .testTag("ar_surface_status_pill")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (arState.surfaceLocked) Icons.Rounded.Lock else Icons.Rounded.AutoAwesome,
-                                    contentDescription = if (arState.surfaceLocked) "Surface locked" else "AR surface status",
-                                    tint = statusTint,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = statusText,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (arState.snapToGridEnabled) {
-                                    val snapBadgeColor = if (isDarkTheme) StatusSafe else EmeraldAlignedDark
-                                    Surface(
-                                        color = snapBadgeColor.copy(alpha = 0.16f),
-                                        shape = RoundedCornerShape(24.dp),
-                                        modifier = Modifier.testTag("ar_status_snap_badge")
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.GridOn,
-                                                contentDescription = "Snap to Grid active",
-                                                tint = snapBadgeColor,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            Text(
-                                                text = activeGridCoords?.let { (c, r) -> "($c,$r)" } ?: "Snap",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = snapBadgeColor,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
-                                }
+                            Icon(
+                                imageVector = if (isEmeraldLocked) Icons.Rounded.CheckCircle else Icons.Rounded.AutoAwesome,
+                                contentDescription = if (arState.surfaceLocked) "Surface locked" else "AR surface status",
+                                tint = if (isEmeraldLocked) colorScheme.tertiary else StatusCaution,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = compactStatusText,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = RobotoMonoFontFamily,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (arState.snapToGridEnabled) {
+                                val snapBadgeColor = if (isDarkTheme) StatusSafe else EmeraldAlignedDark
                                 Surface(
-                                    color = statusTint.copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(24.dp)
+                                    color = snapBadgeColor.copy(alpha = 0.18f),
+                                    shape = CircleShape,
+                                    modifier = Modifier.testTag("ar_status_snap_badge")
                                 ) {
                                     Text(
-                                        text = if (arState.surfaceLocked) "Unlock" else "Lock",
+                                        text = activeGridCoords?.let { (c, r) -> "$c,$r" } ?: "Grid",
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = statusTint,
+                                        fontFamily = RobotoMonoFontFamily,
+                                        color = snapBadgeColor,
                                         maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
                             }
                         }
                     }
+
+                    Spacer(Modifier.width(8.dp))
+
+                    // Right: Stitch Floating Circular Buttons (Surface Layers, Reset Anchor, Grouped Tools Menu)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            onClick = { viewModel.setArFloorMode(!activeIsFloor3d) },
+                            color = if (!activeIsFloor3d) colorScheme.secondaryContainer else colorScheme.surfaceContainerLow.copy(alpha = 0.95f),
+                            contentColor = if (!activeIsFloor3d) colorScheme.onSecondaryContainer else colorScheme.onSurface,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, if (!activeIsFloor3d) colorScheme.primary.copy(alpha = 0.45f) else colorScheme.outlineVariant),
+                            tonalElevation = 3.dp,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .m3SpringPress()
+                                .testTag("ar_mode_floor")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Layers,
+                                    contentDescription = if (activeIsFloor3d) "Switch to wall projection" else "Switch to floor projection",
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = { viewModel.resetArView() },
+                            color = colorScheme.surfaceContainerLow.copy(alpha = 0.95f),
+                            contentColor = colorScheme.onSurface,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                            tonalElevation = 3.dp,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .m3SpringPress()
+                                .testTag("ar_reset_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Reset AR anchor",
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+
+                        Box {
+                            Surface(
+                                onClick = { arMenuExpanded = true },
+                                color = colorScheme.surfaceContainerLow.copy(alpha = 0.95f),
+                                contentColor = colorScheme.onSurface,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                                tonalElevation = 3.dp,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .m3SpringPress()
+                                    .testTag("ar_tools_menu_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "AR camera & studio tools",
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+
+                            DropdownMenuPopup(
+                                expanded = arMenuExpanded,
+                                onDismissRequest = { arMenuExpanded = false }
+                            ) {
+                                // Group 0: Camera & Backdrop
+                                val hasCamSwitch = hasCameraPermission && !arState.useCourtyardFallback && selectedPhotoBitmap == null
+                                val hasFlash = cameraHasFlash && !useFrontCamera && !arState.useCourtyardFallback && selectedPhotoBitmap == null
+                                val cameraGroupCount = 3 + (if (hasCamSwitch) 1 else 0) + (if (hasFlash) 1 else 0)
+                                DropdownMenuGroup(
+                                    shapes = MenuDefaults.groupShape(index = 0, count = 3),
+                                    containerColor = MenuDefaults.groupStandardContainerColor
+                                ) {
+                                    ExpressiveMenuGroupHeader("Camera & Surface")
+                                    var g0Idx = 0
+                                    ExpressiveCheckableMenuItem(
+                                        title = if (activeIsFloor3d) "Floor Plane (Active)" else "Wall Plane (Active)",
+                                        checked = !activeIsFloor3d,
+                                        index = g0Idx++,
+                                        count = cameraGroupCount,
+                                        leadingIcon = Icons.Rounded.Layers,
+                                        onCheckedChange = {
+                                            viewModel.setArFloorMode(!activeIsFloor3d)
+                                            arMenuExpanded = false
+                                        }
+                                    )
+                                    ExpressiveCheckableMenuItem(
+                                        title = if (arState.useCourtyardFallback) "Courtyard Mode" else "Live Camera",
+                                        checked = arState.useCourtyardFallback,
+                                        index = g0Idx++,
+                                        count = cameraGroupCount,
+                                        leadingIcon = if (arState.useCourtyardFallback) Icons.Rounded.Landscape else Icons.Rounded.CameraAlt,
+                                        onCheckedChange = {
+                                            if (hasCameraPermission && !arState.useCourtyardFallback && arState.customPhotoUri == null) {
+                                                viewModel.setArCourtyardFallback(true)
+                                            } else if (hasCameraPermission) {
+                                                viewModel.setArCourtyardFallback(false)
+                                                viewModel.setArPhotoUri(null)
+                                            } else {
+                                                cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                            }
+                                            arMenuExpanded = false
+                                        }
+                                    )
+                                    ExpressiveActionMenuItem(
+                                        title = "Pick Photo Backdrop",
+                                        index = g0Idx++,
+                                        count = cameraGroupCount,
+                                        leadingIcon = Icons.Rounded.PhotoLibrary,
+                                        onClick = {
+                                            arMenuExpanded = false
+                                            photoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        }
+                                    )
+                                    if (hasCamSwitch) {
+                                        ExpressiveCheckableMenuItem(
+                                            title = "Front Camera",
+                                            checked = useFrontCamera,
+                                            index = g0Idx++,
+                                            count = cameraGroupCount,
+                                            leadingIcon = Icons.Rounded.Cameraswitch,
+                                            onCheckedChange = {
+                                                useFrontCamera = !useFrontCamera
+                                                if (useFrontCamera) torchEnabled = false
+                                                arMenuExpanded = false
+                                            }
+                                        )
+                                    }
+                                    if (hasFlash) {
+                                        ExpressiveCheckableMenuItem(
+                                            title = "Flashlight",
+                                            checked = torchEnabled,
+                                            index = g0Idx++,
+                                            count = cameraGroupCount,
+                                            leadingIcon = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                                            onCheckedChange = {
+                                                torchEnabled = !torchEnabled
+                                                arMenuExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+
+                                // Group 1: Studio & 3D
+                                DropdownMenuGroup(
+                                    shapes = MenuDefaults.groupShape(index = 1, count = 3),
+                                    containerColor = MenuDefaults.groupStandardContainerColor
+                                ) {
+                                    ExpressiveMenuGroupHeader("3D & Studio")
+                                    ExpressiveActionMenuItem(
+                                        title = "3D Photo Scan",
+                                        index = 0,
+                                        count = 3,
+                                        leadingIcon = Icons.Rounded.CameraAlt,
+                                        onClick = {
+                                            arMenuExpanded = false
+                                            viewModel.hapticDoubleClick()
+                                            val cleanProvider = arCoreCleanCaptureProvider
+                                            if (cleanProvider != null &&
+                                                selectedPhotoBitmap == null &&
+                                                !arState.useCourtyardFallback &&
+                                                !useFrontCamera
+                                            ) {
+                                                cleanProvider { cleanFrame ->
+                                                    if (cleanFrame != null) {
+                                                        pendingArScanBitmap = cleanFrame
+                                                    } else {
+                                                        viewModel.emitMessage("Could not capture clean frame for 3D Scan")
+                                                    }
+                                                }
+                                            } else {
+                                                val cleanBmp = selectedPhotoBitmap?.let { src ->
+                                                    src.copy(src.config ?: Bitmap.Config.ARGB_8888, false)
+                                                } ?: previewViewRef?.bitmap
+                                                    ?: BitmapFactory.decodeResource(context.resources, R.drawable.img_terracotta_courtyard)
+                                                if (cleanBmp != null) {
+                                                    pendingArScanBitmap = cleanBmp
+                                                } else {
+                                                    viewModel.emitMessage("Could not capture clean frame for 3D Scan")
+                                                }
+                                            }
+                                        }
+                                    )
+                                    ExpressiveActionMenuItem(
+                                        title = "3D Perspective Sliders",
+                                        index = 1,
+                                        count = 3,
+                                        leadingIcon = Icons.Rounded.ViewInAr,
+                                        onClick = {
+                                            arMenuExpanded = false
+                                            activeControlTab = 1
+                                            controlsExpanded = true
+                                        }
+                                    )
+                                    ExpressiveActionMenuItem(
+                                        title = "AR & Camera Settings",
+                                        index = 2,
+                                        count = 3,
+                                        leadingIcon = Icons.Rounded.Settings,
+                                        onClick = {
+                                            arMenuExpanded = false
+                                            viewModel.openArCameraSettings()
+                                        }
+                                    )
+                                }
+
+                                Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+
+                                // Group 2: Viewport
+                                DropdownMenuGroup(
+                                    shapes = MenuDefaults.groupShape(index = 2, count = 3),
+                                    containerColor = MenuDefaults.groupStandardContainerColor
+                                ) {
+                                    ExpressiveActionMenuItem(
+                                        title = "Hide AR Controls",
+                                        index = 0,
+                                        count = 1,
+                                        leadingIcon = Icons.Rounded.VisibilityOff,
+                                        onClick = {
+                                            arMenuExpanded = false
+                                            viewModel.toggleArHideUi()
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -775,9 +866,9 @@ fun ArPreviewScreen(
                     .padding(horizontal = 10.dp)
             ) {
                 Surface(
-                    color = colorScheme.surfaceContainerLow.copy(alpha = 0.94f),
-                    shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                    color = colorScheme.surfaceContainerLow.copy(alpha = 0.95f),
+                    shape = RoundedCornerShape(28.dp),
+                    border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.85f)),
                     tonalElevation = 4.dp,
                     modifier = Modifier
                         .widthIn(max = if (isCompactHeight) 720.dp else 600.dp)
@@ -951,18 +1042,7 @@ fun ArPreviewScreen(
                             }
                         }
 
-                        // AR Utility Row: Tune, 3D, AR Tools
-                        val activeOptionalToolsCount = listOf(
-                            arState.snapToGridEnabled,
-                            showFloorHeightPanel,
-                            showSurfaceGrid,
-                            showStatusBanner
-                        ).count { it }
-                        val arOptionsLabel = if (activeOptionalToolsCount > 0) {
-                            "AR Tools ($activeOptionalToolsCount)"
-                        } else {
-                            "AR Tools"
-                        }
+                        // Stitch Quick Transform Row: Scale Pill | Rotate Pill | Inline Opacity Slider | Lock Circle
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -970,12 +1050,7 @@ fun ArPreviewScreen(
                                 .fillMaxWidth()
                                 .testTag("ar_secondary_utility_row")
                         ) {
-                            ArDockTogglePill(
-                                icon = Icons.Rounded.Tune,
-                                label = "Tune",
-                                selected = controlsExpanded && activeControlTab == 0,
-                                testTag = "ar_tab_transform",
-                                modifier = Modifier.weight(1f),
+                            Surface(
                                 onClick = {
                                     if (controlsExpanded && activeControlTab == 0) {
                                         controlsExpanded = false
@@ -983,14 +1058,40 @@ fun ArPreviewScreen(
                                         activeControlTab = 0
                                         controlsExpanded = true
                                     }
+                                },
+                                color = if (controlsExpanded && activeControlTab == 0) colorScheme.secondaryContainer else colorScheme.surfaceContainer,
+                                contentColor = if (controlsExpanded && activeControlTab == 0) colorScheme.onSecondaryContainer else colorScheme.onSurface,
+                                shape = CircleShape,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (controlsExpanded && activeControlTab == 0) colorScheme.primary.copy(alpha = 0.45f) else colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 38.dp)
+                                    .m3SpringPress()
+                                    .testTag("ar_tab_transform")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ZoomOutMap,
+                                        contentDescription = "Scale projection",
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = String.format(Locale.US, "%.1fx", activeScale),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = RobotoMonoFontFamily,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
-                            )
-                            ArDockTogglePill(
-                                icon = Icons.Rounded.ViewInAr,
-                                label = "3D",
-                                selected = controlsExpanded && activeControlTab == 1,
-                                testTag = "ar_tab_perspective",
-                                modifier = Modifier.weight(0.9f),
+                            }
+
+                            Surface(
                                 onClick = {
                                     if (controlsExpanded && activeControlTab == 1) {
                                         controlsExpanded = false
@@ -998,53 +1099,90 @@ fun ArPreviewScreen(
                                         activeControlTab = 1
                                         controlsExpanded = true
                                     }
+                                },
+                                color = if (controlsExpanded && activeControlTab == 1) colorScheme.secondaryContainer else colorScheme.surfaceContainer,
+                                contentColor = if (controlsExpanded && activeControlTab == 1) colorScheme.onSecondaryContainer else colorScheme.onSurface,
+                                shape = CircleShape,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (controlsExpanded && activeControlTab == 1) colorScheme.primary.copy(alpha = 0.45f) else colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 38.dp)
+                                    .m3SpringPress()
+                                    .testTag("ar_tab_perspective")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.RotateRight,
+                                        contentDescription = "Rotate & 3D tilt projection",
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "${activeRotation.roundToInt()}°",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = RobotoMonoFontFamily,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
-                            )
-                            ArDockTogglePill(
-                                icon = Icons.Rounded.CameraAlt,
-                                label = "3D Scan",
-                                selected = pendingArScanBitmap != null,
-                                testTag = "ar_3d_scan_button",
-                                modifier = Modifier.weight(1.1f),
-                                onClick = {
-                                    viewModel.hapticDoubleClick()
-                                    val cleanProvider = arCoreCleanCaptureProvider
-                                    if (cleanProvider != null &&
-                                        selectedPhotoBitmap == null &&
-                                        !arState.useCourtyardFallback &&
-                                        !useFrontCamera
-                                    ) {
-                                        cleanProvider { cleanFrame ->
-                                            if (cleanFrame != null) {
-                                                pendingArScanBitmap = cleanFrame
-                                            } else {
-                                                viewModel.emitMessage("Could not capture clean frame for 3D Scan")
-                                            }
-                                        }
-                                    } else {
-                                        val cleanBmp = selectedPhotoBitmap?.let { src ->
-                                            src.copy(src.config ?: Bitmap.Config.ARGB_8888, false)
-                                        } ?: previewViewRef?.bitmap
-                                            ?: BitmapFactory.decodeResource(context.resources, R.drawable.img_terracotta_courtyard)
-                                        if (cleanBmp != null) {
-                                            pendingArScanBitmap = cleanBmp
-                                        } else {
-                                            viewModel.emitMessage("Could not capture clean frame for 3D Scan")
-                                        }
-                                    }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Opacity,
+                                    contentDescription = "Kolam chalk opacity",
+                                    tint = colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Slider(
+                                    value = activeOpacity,
+                                    onValueChange = { viewModel.setArOpacity(it) },
+                                    valueRange = 0.30f..1.0f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = colorScheme.primary,
+                                        activeTrackColor = colorScheme.primary,
+                                        inactiveTrackColor = colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            Surface(
+                                onClick = { viewModel.toggleArSurfaceLock() },
+                                color = if (arState.surfaceLocked) colorScheme.secondaryContainer else colorScheme.surfaceContainer,
+                                contentColor = if (arState.surfaceLocked) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant,
+                                shape = CircleShape,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (arState.surfaceLocked) colorScheme.primary.copy(alpha = 0.45f) else colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .m3SpringPress()
+                                    .testTag("ar_surface_lock_toggle")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (arState.surfaceLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                        contentDescription = if (arState.surfaceLocked) "Unlock floor anchor" else "Lock floor anchor",
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
-                            )
-                            ArDockTogglePill(
-                                icon = Icons.Rounded.Settings,
-                                label = arOptionsLabel,
-                                selected = activeOptionalToolsCount > 0,
-                                testTag = "ar_open_settings_button",
-                                modifier = Modifier.weight(1.2f),
-                                onClick = { viewModel.openArCameraSettings() }
-                            )
+                            }
                         }
 
-                        // Primary 48.dp Action Row: Add Design | Capture | Reset
+                        // Stitch Primary Action Row: Add Layer Pill + Prominent Amber Capture Photo Pill
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1052,34 +1190,37 @@ fun ArPreviewScreen(
                                 .fillMaxWidth()
                                 .testTag("ar_primary_action_row")
                         ) {
-                            FilledTonalButton(
+                            Surface(
                                 onClick = {
                                     viewModel.loadExploreCatalogIfNeeded()
                                     showAddDesignSheet = true
                                 },
-                                shapes = ButtonDefaults.shapes(),
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = colorScheme.secondaryContainer,
-                                    contentColor = colorScheme.onSecondaryContainer
-                                ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                color = colorScheme.secondaryContainer,
+                                contentColor = colorScheme.onSecondaryContainer,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f)),
                                 modifier = Modifier
-                                    .heightIn(min = 48.dp)
+                                    .heightIn(min = 46.dp)
                                     .m3SpringPress()
                                     .testTag("ar_add_design_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = "Add another Kolam or photo design to AR",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (arState.instances.size <= 1) "Add" else "Add (${arState.instances.size})",
-                                    style = MaterialTheme.typography.labelLargeEmphasized,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "Add another Kolam or photo design to AR",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = if (arState.instances.size <= 1) "Add" else "Add (${arState.instances.size})",
+                                        style = MaterialTheme.typography.labelLargeEmphasized,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
 
                             Button(
@@ -1155,44 +1296,29 @@ fun ArPreviewScreen(
                                         }
                                     }
                                 },
-                                shapes = ButtonDefaults.shapes(),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colorScheme.primary,
+                                    contentColor = colorScheme.onPrimary
+                                ),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 11.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 48.dp)
+                                    .heightIn(min = 46.dp)
                                     .m3SpringPress()
                                     .testTag("ar_capture_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.CameraAlt,
                                     contentDescription = "Capture AR snapshot",
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "Capture",
+                                    text = "Capture Photo",
                                     style = MaterialTheme.typography.labelLargeEmphasized,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            FilledTonalIconButton(
-                                onClick = { viewModel.resetArView() },
-                                shapes = IconButtonDefaults.shapes(),
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = colorScheme.surfaceContainerHigh,
-                                    contentColor = colorScheme.onSurface
-                                ),
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .m3SpringPress()
-                                    .testTag("ar_reset_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Reset AR view",
-                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }

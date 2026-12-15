@@ -1,0 +1,274 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AR Floor Projection — Kolam Muggulu</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#E8A062',
+        'on-primary': '#3D1D00',
+        'primary-container': '#5A3620',
+        'on-primary-container': '#FFDCC2',
+        'secondary': '#D7A98C',
+        'on-secondary': '#3B2212',
+        'secondary-container': '#5A3620',
+        'on-secondary-container': '#FFDCC2',
+        'tertiary': '#22C55E',
+        'on-tertiary': '#002E10',
+        'tertiary-container': '#0F3D20',
+        'on-tertiary-container': '#86EFAC',
+        'error': '#FFB4AB',
+        'on-error': '#690005',
+        'error-container': '#93000A',
+        'on-error-container': '#FFDAD6',
+        'background': '#141214',
+        'on-background': '#F2ECEE',
+        'surface': '#141214',
+        'surface-dim': '#0F0D0F',
+        'surface-container-low': '#1E1B1E',
+        'surface-container': '#262225',
+        'surface-container-high': '#302B2F',
+        'surface-container-highest': '#3B3539',
+        'on-surface': '#F2ECEE',
+        'on-surface-variant': '#C7BDBF',
+        'outline': '#8E8386',
+        'outline-variant': '#3A3337',
+        'kolam-gold': '#F5C451',
+        'kolam-coral': '#F97316',
+        'kolam-magenta': '#EC4899',
+        'kolam-teal': '#14B8A6',
+        'scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        '2xl': '28px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Outfit"', 'sans-serif'],
+        'headline': ['"Outfit"', 'sans-serif'],
+        'title': ['"Outfit"', 'sans-serif'],
+        'body': ['"Ubuntu"', 'sans-serif'],
+        'label': ['"Outfit"', 'sans-serif'],
+        'mono': ['"Roboto Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'headline-lg-mobile': ['20px', { lineHeight: '26px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'shape-morph': '220ms',
+        'surface-enter': '280ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'shape-morph': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'cubic-bezier(0.2, 0, 0, 1)',
+        'shape-morph': 'cubic-bezier(0.34, 1.56, 0.64, 1)',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&amp;family=Ubuntu:wght@400;500;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+    .ar-floor-plane {
+      transform: perspective(640px) rotateX(55deg) rotateZ(-6deg);
+      transform-style: preserve-3d;
+    }
+    input[type="range"].ar-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+    input[type="range"].ar-slider::-webkit-slider-runnable-track {
+      height: 4px;
+      border-radius: 9999px;
+      background: #3A3337;
+    }
+    input[type="range"].ar-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 9999px;
+      background: #E8A062;
+      margin-top: -6px;
+      border: 2px solid #141214;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body min-h-[884px] flex justify-center" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+  <div class="w-full max-w-[390px] min-h-[884px] bg-surface relative flex flex-col justify-between overflow-hidden" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Live Camera View Background: Warm Stone Courtyard Floor -->
+    <img src="https://lh3.googleusercontent.com/aida/ALJJyrBdr-L9qEHz5cuSE5vB98NeiQbLpBl3KbCeP7VwZwlWYdC0yZgQhWnI9JmpatTvlwSnN3AfaQv4hGLCgl_Vu0Mvmb9D2FvqQ77AZhwq6LE_b7YkEAwm0RKUpAz0HY2n5PeI6SAQl4rQTWp7fS60kT32yliMXYJWQ4l1y2VX1SPVXXJEWSySQ_JA9cK98YAeBnSfzUCXzuiHmOY8wnoCjQWEyl-epnS4y601x-dz2rbEkCOzSlXxgbUsKxbxIQ" alt="Live camera view of warm stone courtyard floor" class="absolute inset-0 w-full h-full object-cover">
+    <div class="absolute inset-0 bg-scrim/30 pointer-events-none"></div>
+
+    <!-- Minimal Top Pill: Floor Locked · 1.2m -->
+    <header class="relative z-20 px-page-margin pt-gutter-lg flex items-center justify-between">
+      <div data-component-id="chip-with-icon" data-component-type="chip" data-component-variant="with-icon" class="inline-flex items-center gap-gutter-xs px-3 py-1.5 rounded-full bg-tertiary-container/95 text-on-tertiary-container border border-tertiary/60 font-mono text-mono-sm tabular-nums shadow-lg">
+        <span class="material-symbols-outlined text-[16px] text-tertiary" aria-hidden="true">check_circle</span>
+        <span data-design-text-token="mono-sm">Floor Locked · 1.2m</span>
+      </div>
+
+      <div class="flex items-center gap-gutter-xs">
+        <button type="button" aria-label="Switch surface" class="w-9 h-9 rounded-full bg-surface-container-low/95 text-on-surface border border-outline-variant flex items-center justify-center shadow-md">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">layers</span>
+        </button>
+        <button type="button" aria-label="Reset AR anchor" class="w-9 h-9 rounded-full bg-surface-container-low/95 text-on-surface border border-outline-variant flex items-center justify-center shadow-md">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">refresh</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 3D Perspective Projected Kolam + Emerald Corner Alignment Guides -->
+    <main class="relative z-10 flex-1 flex items-center justify-center px-gutter-md">
+      <div id="ar-projection-plane" class="ar-floor-plane relative w-72 h-72 flex items-center justify-center transition-opacity duration-state-change">
+        <!-- Subtle Emerald Corner Alignment Guides -->
+        <div class="absolute inset-0 pointer-events-none">
+          <span class="absolute top-0 left-0 w-6 h-6 border-t-2 border-l-2 border-tertiary rounded-tl-md"></span>
+          <span class="absolute top-0 right-0 w-6 h-6 border-t-2 border-r-2 border-tertiary rounded-tr-md"></span>
+          <span class="absolute bottom-0 left-0 w-6 h-6 border-b-2 border-l-2 border-tertiary rounded-bl-md"></span>
+          <span class="absolute bottom-0 right-0 w-6 h-6 border-b-2 border-r-2 border-tertiary rounded-br-md"></span>
+        </div>
+
+        <!-- Glowing White Chalk Pulli Kolam Projected in 3D Perspective -->
+        <svg viewBox="0 0 320 320" class="w-64 h-64 overflow-visible" aria-label="Projected white chalk Pulli Kolam on floor">
+          <defs>
+            <filter id="chalk-glow" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="2.5" result="blur"></feGaussianBlur>
+              <feMerge>
+                <feMergeNode in="blur"></feMergeNode>
+                <feMergeNode in="SourceGraphic"></feMergeNode>
+              </feMerge>
+            </filter>
+          </defs>
+
+          <!-- White Chalk Sikku Loops -->
+          <path d="M 160 28 C 174 28, 178 44, 160 62 C 142 80, 114 80, 102 68 C 90 56, 108 38, 126 56 C 144 74, 144 106, 126 124 C 108 142, 76 142, 58 124 C 40 106, 58 88, 70 100 C 82 112, 82 144, 64 160 C 46 178, 28 174, 28 160 C 28 146, 46 142, 64 160 C 82 178, 82 208, 70 220 C 58 232, 40 214, 58 196 C 76 178, 108 178, 126 196 C 144 214, 144 246, 126 264 C 108 282, 90 264, 102 252 C 114 240, 142 240, 160 258 C 178 276, 174 292, 160 292 C 146 292, 142 276, 160 258 C 178 240, 206 240, 218 252 C 230 264, 212 282, 194 264 C 176 246, 176 214, 194 196 C 212 178, 244 178, 262 196 C 280 214, 262 232, 250 220 C 238 208, 238 178, 256 160 C 274 142, 292 146, 292 160 C 292 174, 274 178, 256 160 C 238 144, 238 112, 250 100 C 262 88, 280 106, 262 124 C 244 142, 212 142, 194 124 C 176 106, 176 74, 194 56 C 212 38, 230 56, 218 68 C 206 80, 178 80, 160 62 C 142 44, 146 28, 160 28 Z" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" filter="url(#chalk-glow)"></path>
+
+          <path d="M 160 92 C 194 126, 194 126, 228 160 C 194 194, 194 194, 160 228 C 126 194, 126 194, 92 160 C 126 126, 126 126, 160 92 Z" fill="none" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" filter="url(#chalk-glow)"></path>
+
+          <!-- Glowing White Pulli Dots -->
+          <g fill="#FFFFFF" filter="url(#chalk-glow)">
+            <circle cx="160" cy="44" r="3.2"></circle>
+            <circle cx="128" cy="76" r="3.2"></circle><circle cx="160" cy="76" r="3.2"></circle><circle cx="192" cy="76" r="3.2"></circle>
+            <circle cx="96" cy="108" r="3.2"></circle><circle cx="128" cy="108" r="3.2"></circle><circle cx="160" cy="108" r="3.2"></circle><circle cx="192" cy="108" r="3.2"></circle><circle cx="224" cy="108" r="3.2"></circle>
+            <circle cx="64" cy="140" r="3.2"></circle><circle cx="96" cy="140" r="3.2"></circle><circle cx="128" cy="140" r="3.2"></circle><circle cx="160" cy="140" r="3.2"></circle><circle cx="192" cy="140" r="3.2"></circle><circle cx="224" cy="140" r="3.2"></circle><circle cx="256" cy="140" r="3.2"></circle>
+            <circle cx="44" cy="160" r="3.2"></circle><circle cx="160" cy="160" r="4"></circle><circle cx="276" cy="160" r="3.2"></circle>
+            <circle cx="64" cy="180" r="3.2"></circle><circle cx="96" cy="180" r="3.2"></circle><circle cx="128" cy="180" r="3.2"></circle><circle cx="160" cy="180" r="3.2"></circle><circle cx="192" cy="180" r="3.2"></circle><circle cx="224" cy="180" r="3.2"></circle><circle cx="256" cy="180" r="3.2"></circle>
+            <circle cx="96" cy="212" r="3.2"></circle><circle cx="128" cy="212" r="3.2"></circle><circle cx="160" cy="212" r="3.2"></circle><circle cx="192" cy="212" r="3.2"></circle><circle cx="224" cy="212" r="3.2"></circle>
+            <circle cx="128" cy="244" r="3.2"></circle><circle cx="160" cy="244" r="3.2"></circle><circle cx="192" cy="244" r="3.2"></circle>
+            <circle cx="160" cy="276" r="3.2"></circle>
+          </g>
+        </svg>
+      </div>
+    </main>
+
+    <!-- Sleek Translucent Bottom Floating Bar + Floating Nav Dock -->
+    <div class="relative z-20 flex flex-col items-center gap-gutter-sm px-page-margin pb-gutter-lg">
+      <section aria-label="AR projection controls" class="w-full rounded-2xl bg-surface-container-low/95 border border-outline-variant p-3 flex flex-col gap-gutter-sm shadow-xl">
+        <!-- Scale, Rotation, Opacity Slider, Lock -->
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <button type="button" aria-label="Scale projection" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-surface-container text-on-surface border border-outline-variant font-mono text-mono-sm">
+            <span class="material-symbols-outlined text-[15px]" aria-hidden="true">zoom_out_map</span>
+            <span data-design-text-token="mono-sm">1.0x</span>
+          </button>
+
+          <button type="button" aria-label="Rotate projection" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-surface-container text-on-surface border border-outline-variant font-mono text-mono-sm">
+            <span class="material-symbols-outlined text-[15px]" aria-hidden="true">rotate_right</span>
+            <span data-design-text-token="mono-sm">0°</span>
+          </button>
+
+          <div class="flex-1 flex items-center gap-1.5 px-1">
+            <span class="material-symbols-outlined text-[16px] text-on-surface-variant" aria-hidden="true">opacity</span>
+            <input id="ar-opacity" type="range" min="30" max="100" value="90" aria-label="Kolam chalk opacity" class="ar-slider w-full">
+          </div>
+
+          <button id="ar-lock-btn" type="button" aria-pressed="true" aria-label="Lock floor anchor" class="w-9 h-9 rounded-full bg-secondary-container text-on-secondary-container flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">lock</span>
+          </button>
+        </div>
+
+        <!-- Capture Photo Button -->
+        <button type="button" class="w-full py-2.5 px-4 rounded-full bg-primary text-on-primary font-label text-label-lg inline-flex items-center justify-center gap-gutter-sm hover:brightness-105 active:scale-[0.98] transition-transform duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">photo_camera</span>
+          <span data-design-text-token="label-lg">Capture Photo</span>
+        </button>
+      </section>
+
+      <!-- Floating Bottom Navigation Dock (Shared Shell) -->
+      <nav data-component-id="tabs-with-icon" data-component-type="tabs" data-component-variant="with-icon" aria-label="Primary navigation" class="w-full rounded-full bg-surface-container-low border border-outline-variant p-1.5 shadow-xl">
+        <div role="tablist" aria-label="Studio sections" class="grid grid-cols-4 gap-1">
+          <a role="tab" href="../learn-home/LearnHome.html" aria-selected="false" class="flex flex-col items-center justify-center py-1.5 px-2 rounded-full text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">school</span>
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">Home</span>
+          </a>
+          <a role="tab" href="../draw-studio/DrawStudio.html" aria-selected="false" class="flex flex-col items-center justify-center py-1.5 px-2 rounded-full text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">draw</span>
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">Draw</span>
+          </a>
+          <a role="tab" href="../ar-projection/ARProjection.html" aria-selected="true" class="flex flex-col items-center justify-center py-1.5 px-2 rounded-full bg-secondary-container text-on-secondary-container transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-[20px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">view_in_ar</span>
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">AR</span>
+          </a>
+          <a role="tab" href="../saved-explore/SavedExplore.html" aria-selected="false" class="flex flex-col items-center justify-center py-1.5 px-2 rounded-full text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">photo_library</span>
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">Saved</span>
+          </a>
+        </div>
+      </nav>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const slider = document.getElementById('ar-opacity');
+      const plane = document.getElementById('ar-projection-plane');
+      slider.addEventListener('input', () => {
+        plane.style.opacity = Number(slider.value) / 100;
+      });
+    })();
+  </script>
+
+
+</body></html>

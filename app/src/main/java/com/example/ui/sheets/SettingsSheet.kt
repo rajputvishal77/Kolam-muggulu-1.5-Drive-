@@ -871,8 +871,9 @@ private fun SettingsToggleRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(
-        color = scheme.surfaceContainer,
+        color = scheme.surfaceContainerLow,
         shape = shape,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.50f)),
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
@@ -883,8 +884,8 @@ private fun SettingsToggleRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 64.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .heightIn(min = 58.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Column(
                 modifier = Modifier

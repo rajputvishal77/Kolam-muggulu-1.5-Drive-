@@ -10,6 +10,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,11 +18,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -50,7 +53,6 @@ import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vibration
@@ -60,12 +62,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -95,7 +95,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.graphics.shapes.RoundedPolygon
 import com.example.data.AppSettings
 import com.example.data.HomeStartTab
 import com.example.ui.sheets.ExpressiveThemeModeBar
@@ -104,9 +103,8 @@ import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemePalette
 import com.example.ui.theme.CustomUiTheme
 import com.example.ui.theme.DrawingPaletteMode
-import com.example.ui.theme.M3SectionHeader
 import com.example.ui.theme.NewPaletteStrokeColors
-import com.example.ui.theme.OrionPolygonBadge
+import com.example.ui.theme.RobotoMonoFontFamily
 import com.example.ui.theme.m3SpringPress
 import com.example.ui.theme.segmentedVerticalShape
 
@@ -124,11 +122,11 @@ data class SettingsScreenUiState(
     val designFormula: String = "3×3",
     val dotCount: Int = 9,
     val savedDesignCount: Int = 1,
-    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    val themePalette: AppThemePalette = AppThemePalette.ORION_INDIGO,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val themePalette: AppThemePalette = AppThemePalette.KOLAM_STUDIO,
     val activeCustomThemeId: String? = null,
     val customThemes: List<CustomUiTheme> = emptyList(),
-    val dynamicColorEnabled: Boolean = true,
+    val dynamicColorEnabled: Boolean = false,
     val drawingPaletteMode: DrawingPaletteMode = DrawingPaletteMode.NEW_PALETTE,
     val activeKolamPaletteName: String = "New Palette",
     val kolamPaletteSwatches: List<Color> = NewPaletteStrokeColors.take(5),
@@ -188,20 +186,16 @@ private enum class SettingsCategoryFilter(val label: String) {
     APPEARANCE("Theme"),
     STUDIO("Studio"),
     AR_3D("3D & AR"),
-    CLOUD_SHARE("Cloud")
+    CLOUD("Cloud")
 }
 
-private fun matchesKeywords(query: String, vararg terms: String): Boolean {
-    if (query.isEmpty()) return true
-    return terms.any { it.contains(query, ignoreCase = true) }
+private fun matchesSettingsQuery(query: String, vararg keywords: String): Boolean {
+    if (query.isBlank()) return true
+    val tokens = query.trim().lowercase().split(' ').filter { it.isNotBlank() }
+    val haystack = keywords.joinToString(" ").lowercase()
+    return tokens.all { token -> haystack.contains(token) }
 }
 
-/**
- * High-clarity, fast Material 3 Expressive Settings screen:
- * - Instant live search and connected ToggleButton category filters to reach any setting in 1 tap.
- * - Immutable state & remembered callbacks for minimal recompositions and smooth 120fps scrolling.
- * - Clear live status summaries, consistent 48dp+ touch targets, and segmented card grouping.
- */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SettingsScreen(
@@ -211,97 +205,112 @@ fun SettingsScreen(
 ) {
     val scheme = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
-    val sectionGap = if (state.compactModeEnabled) 12.dp else 16.dp
-    val supportsDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var selectedFilter by rememberSaveable { mutableStateOf(SettingsCategoryFilter.ALL) }
+    var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategoryFilter.ALL) }
     var showResetConfirm by remember { mutableStateOf(false) }
 
-    val normalizedQuery = remember(searchQuery) { searchQuery.trim() }
-    val isSearching = normalizedQuery.isNotEmpty()
+    val q = searchQuery.trim()
+    val isSearching = q.isNotBlank()
+    val inCategory: (SettingsCategoryFilter) -> Boolean = { cat ->
+        isSearching || selectedCategory == SettingsCategoryFilter.ALL || selectedCategory == cat
+    }
 
-    // Precompute section visibility cleanly so LazyColumn skips non-matching sections
-    val showCloudSection = remember(selectedFilter, normalizedQuery) {
-        val catOk = isSearching || selectedFilter == SettingsCategoryFilter.ALL || selectedFilter == SettingsCategoryFilter.CLOUD_SHARE
-        catOk && matchesKeywords(
-            normalizedQuery,
-            "cloud", "backup", "sync", "google", "drive", "account", "restore", "sign in", "single"
-        )
-    }
-    val showAppearanceSection = remember(selectedFilter, normalizedQuery) {
-        val catOk = isSearching || selectedFilter == SettingsCategoryFilter.ALL || selectedFilter == SettingsCategoryFilter.APPEARANCE
-        catOk && matchesKeywords(
-            normalizedQuery,
-            "theme", "platter", "appearance", "dark", "light", "dusk", "oled", "system",
-            "dynamic", "material you", "color", "palette", "drawing", "glass", "translucent",
-            "transparent", "motion", "spring", "animation", "compact"
-        )
-    }
-    val showHomeSection = remember(selectedFilter, normalizedQuery) {
-        val catOk = isSearching || selectedFilter == SettingsCategoryFilter.ALL || selectedFilter == SettingsCategoryFilter.APPEARANCE
-        catOk && matchesKeywords(
-            normalizedQuery,
-            "home", "navigation", "quick toggle", "learn", "explore", "start tab", "default tab"
-        )
-    }
-    val showDrawingSection = remember(selectedFilter, normalizedQuery) {
-        val catOk = isSearching || selectedFilter == SettingsCategoryFilter.ALL || selectedFilter == SettingsCategoryFilter.STUDIO
-        catOk && matchesKeywords(
-            normalizedQuery,
-            "drawing", "feedback", "mirror", "symmetry", "gates", "haptic", "vibration", "tactile",
-            "pulli", "grid", "dots", "saved", "canvas", "guides", "hud", "chalk", "glow",
-            "magnifier", "loupe", "splatter", "box play", "playback", "steps", "division"
-        )
-    }
-    val showArAndShareSection = remember(selectedFilter, normalizedQuery) {
-        val catOk = isSearching ||
-            selectedFilter == SettingsCategoryFilter.ALL ||
-            selectedFilter == SettingsCategoryFilter.AR_3D ||
-            selectedFilter == SettingsCategoryFilter.CLOUD_SHARE
-        catOk && matchesKeywords(
-            normalizedQuery,
-            "3d", "ar", "camera", "scanner", "placement", "snap", "floor", "height", "guides",
-            "watermark", "brand", "export", "share", "png", "svg", "pdf"
-        )
-    }
-    val showResetSection = !isSearching && selectedFilter == SettingsCategoryFilter.ALL
-    val anyVisible = showCloudSection || showAppearanceSection || showHomeSection || showDrawingSection || showArAndShareSection
+    val showQuickGrid = !isSearching && selectedCategory == SettingsCategoryFilter.ALL
+
+    val showAppearanceHero = inCategory(SettingsCategoryFilter.APPEARANCE) && matchesSettingsQuery(
+        q, "theme", "appearance", "dark", "light", "system", "brightness", "color", "platter",
+        "palette", "material you", "wallpaper", "dynamic", "custom theme", state.themePalette.label
+    )
+    val showKolamPalette = inCategory(SettingsCategoryFilter.APPEARANCE) && matchesSettingsQuery(
+        q, "kolam", "stroke", "colors", "palette", "drawing", "chalk", state.activeKolamPaletteName
+    )
+    val showTransparentGlass = inCategory(SettingsCategoryFilter.APPEARANCE) && matchesSettingsQuery(
+        q, "transparent", "glass", "frosted", "blur", "bars", "theme"
+    )
+    val showCompactMode = inCategory(SettingsCategoryFilter.APPEARANCE) && matchesSettingsQuery(
+        q, "compact", "dense", "layout", "spacing", "small"
+    )
+    val showSmoothMotion = inCategory(SettingsCategoryFilter.APPEARANCE) && matchesSettingsQuery(
+        q, "smooth", "motion", "spring", "animation", "expressive"
+    )
+    val showHomeQuickToggle = inCategory(SettingsCategoryFilter.APPEARANCE) && matchesSettingsQuery(
+        q, "home", "explore", "learn", "toggle", "quick", "start", "tab"
+    )
+    val showAppearanceSection = showAppearanceHero || showKolamPalette || showTransparentGlass ||
+        showCompactMode || showSmoothMotion || showHomeQuickToggle
+
+    val showDotsRow = inCategory(SettingsCategoryFilter.STUDIO) && matchesSettingsQuery(
+        q, "dots", "pulli", "grid", "lattice", "courtyard", "formula", state.designFormula
+    )
+    val showLearnStepsRow = inCategory(SettingsCategoryFilter.STUDIO) && matchesSettingsQuery(
+        q, "learn", "step", "playback", "box play", "division", "auto-stop", state.stepDivisionLabel
+    )
+    val showCanvasGuidesRow = inCategory(SettingsCategoryFilter.STUDIO) && matchesSettingsQuery(
+        q, "canvas", "guides", "symmetry", "loupe", "magnifier", "glow", "hud", "gates"
+    )
+    val showSplatterRow = inCategory(SettingsCategoryFilter.STUDIO) && matchesSettingsQuery(
+        q, "chalk", "splatter", "particles", "grains", "podi", "trail", state.splatterSummary
+    )
+    val showMirrorRow = inCategory(SettingsCategoryFilter.STUDIO) && matchesSettingsQuery(
+        q, "mirror", "symmetry", "weave", "draw"
+    )
+    val showGatesRow = inCategory(SettingsCategoryFilter.STUDIO) && matchesSettingsQuery(
+        q, "gates", "nodes", "diamonds", "draw"
+    )
+    val showHapticsRow = inCategory(SettingsCategoryFilter.STUDIO) && matchesSettingsQuery(
+        q, "haptics", "vibration", "tactile", "feedback"
+    )
+    val showStudioSection = showDotsRow || showLearnStepsRow || showCanvasGuidesRow ||
+        showSplatterRow || showMirrorRow || showGatesRow || showHapticsRow
+
+    val show3dToggleRow = inCategory(SettingsCategoryFilter.AR_3D) && matchesSettingsQuery(
+        q, "3d", "ar", "camera", "projection", "floor", "wall", "enable"
+    )
+    val showArToolsRow = inCategory(SettingsCategoryFilter.AR_3D) && state.enable3dFeatures && matchesSettingsQuery(
+        q, "ar", "camera", "snap", "grid", "height", "slider", "overlay", "surface", state.arSummaryLabel
+    )
+    val showArSection = show3dToggleRow || showArToolsRow
+
+    val showCloudRow = inCategory(SettingsCategoryFilter.CLOUD) && matchesSettingsQuery(
+        q, "cloud", "backup", "google", "drive", "sync", "restore", "sign in", "account"
+    )
+    val showWatermarkRow = inCategory(SettingsCategoryFilter.CLOUD) && matchesSettingsQuery(
+        q, "watermark", "signature", "export", "share", "label", state.shareWatermarkName
+    )
+    val showExportRow = inCategory(SettingsCategoryFilter.CLOUD) && matchesSettingsQuery(
+        q, "export", "share", "png", "svg", "pdf", "video", "print"
+    )
+    val showCloudShareSection = showCloudRow || showWatermarkRow || showExportRow
+
+    val showResetSection = !isSearching && selectedCategory == SettingsCategoryFilter.ALL
+    val hasAnyResults = showAppearanceSection || showStudioSection || showArSection || showCloudShareSection
+
+    val borderStroke = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.55f))
 
     LazyColumn(
-        verticalArrangement = Arrangement.spacedBy(sectionGap),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("settings_screen_root")
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.fillMaxWidth()
     ) {
-        // 1. Expressive Header
+        // 1. Compact Header + Close
         item(key = "settings_header", contentType = "header") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                OrionPolygonBadge(
-                    icon = Icons.Rounded.Settings,
-                    polygon = MaterialShapes.Cookie6Sided,
-                    containerColor = scheme.primaryContainer,
-                    contentColor = scheme.onPrimaryContainer,
-                    size = 44.dp,
-                    iconSize = 22.dp,
-                    contentDescription = "Settings"
-                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Settings",
+                        text = "Studio Settings",
                         style = MaterialTheme.typography.headlineSmallEmphasized,
                         color = scheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${state.themeMode.label} · ${state.activeKolamPaletteName} · ${if (state.enable3dFeatures) "3D On" else "3D Off"}",
+                        text = "${state.designName} · ${state.dotCount} Pulli · ${state.savedDesignCount} saved",
                         style = MaterialTheme.typography.bodySmall,
+                        fontFamily = RobotoMonoFontFamily,
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -310,32 +319,33 @@ fun SettingsScreen(
                 FilledTonalIconButton(
                     onClick = callbacks.onCloseAction,
                     shapes = IconButtonDefaults.shapes(),
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = scheme.surfaceContainerHigh,
+                        contentColor = scheme.onSurface
+                    ),
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(40.dp)
                         .m3SpringPress()
-                        .testTag("settings_header_close_button")
+                        .testTag("settings_close_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close Settings"
+                        contentDescription = "Close Settings",
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
         }
 
-        // 1b. Instant Search & Category Quick-Filter Bar
+        // 2. Search Bar + Compact Category Filter Row
         item(key = "settings_search_filter", contentType = "search") {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = searchQuery,
-                    onValueChange = { searchQuery = it.take(40) },
-                    singleLine = true,
+                    onValueChange = { searchQuery = it },
                     placeholder = {
                         Text(
-                            text = "Search theme, AR, watermark, haptics, cloud…",
+                            text = "Search theme, steps, AR, cloud…",
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -344,9 +354,9 @@ fun SettingsScreen(
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Search,
-                            contentDescription = "Search settings",
+                            contentDescription = null,
                             tint = scheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     },
                     trailingIcon = {
@@ -356,86 +366,144 @@ fun SettingsScreen(
                                     searchQuery = ""
                                     focusManager.clearFocus()
                                 },
-                                modifier = Modifier.testTag("settings_search_clear_btn")
+                                modifier = Modifier.testTag("settings_search_clear")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Clear settings search",
+                                    contentDescription = "Clear search",
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
                     },
-                    shape = RoundedCornerShape(24.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = scheme.surfaceContainerHigh,
-                        unfocusedContainerColor = scheme.surfaceContainer,
-                        focusedBorderColor = scheme.primary,
-                        unfocusedBorderColor = scheme.outlineVariant.copy(alpha = 0.55f)
-                    ),
+                    singleLine = true,
+                    shape = CircleShape,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = scheme.surfaceContainerLow,
+                        unfocusedContainerColor = scheme.surfaceContainerLow,
+                        focusedBorderColor = scheme.primary,
+                        unfocusedBorderColor = scheme.outlineVariant.copy(alpha = 0.6f)
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("settings_search_input")
                 )
 
-                // Connected M3 Expressive Category Filter Bar
-                if (!isSearching) {
-                    val filters = SettingsCategoryFilter.entries
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_category_filter_row")
-                    ) {
-                        filters.forEachIndexed { idx, filter ->
-                            val selected = selectedFilter == filter
-                            val shapes = when (idx) {
-                                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                filters.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                            }
-                            ToggleButton(
-                                checked = selected,
-                                onCheckedChange = { selectedFilter = filter },
-                                shapes = shapes,
-                                colors = ToggleButtonDefaults.toggleButtonColors(
-                                    containerColor = scheme.surfaceContainer,
-                                    contentColor = scheme.onSurfaceVariant,
-                                    checkedContainerColor = scheme.primaryContainer,
-                                    checkedContentColor = scheme.onPrimaryContainer
-                                ),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("settings_filter_${filter.name.lowercase()}")
-                            ) {
-                                Text(
-                                    text = filter.label,
-                                    style = if (selected) MaterialTheme.typography.labelMediumEmphasized
-                                    else MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                val filters = SettingsCategoryFilter.entries
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    filters.forEachIndexed { idx, filter ->
+                        val selected = selectedCategory == filter && !isSearching
+                        val shapes = when (idx) {
+                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                            filters.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                        }
+                        ToggleButton(
+                            checked = selected,
+                            onCheckedChange = {
+                                selectedCategory = filter
+                                if (isSearching) {
+                                    searchQuery = ""
+                                    focusManager.clearFocus()
+                                }
+                            },
+                            shapes = shapes,
+                            colors = ToggleButtonDefaults.toggleButtonColors(
+                                containerColor = scheme.surfaceContainerLow,
+                                contentColor = scheme.onSurfaceVariant,
+                                checkedContainerColor = scheme.primaryContainer,
+                                checkedContentColor = scheme.onPrimaryContainer
+                            ),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 40.dp)
+                                .testTag("settings_filter_${filter.name.lowercase()}")
+                        ) {
+                            Text(
+                                text = filter.label,
+                                style = if (selected) MaterialTheme.typography.labelSmallEmphasized
+                                else MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
             }
         }
 
-        if (!anyVisible) {
-            item(key = "settings_search_empty", contentType = "empty") {
+        // 3. Fast 2×2 Quick Toggles Bento Grid (Zero-scroll access to daily studio toggles)
+        if (showQuickGrid) {
+            item(key = "settings_quick_grid", contentType = "quick_grid") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        QuickToggleBentoTile(
+                            icon = Icons.Rounded.Flip,
+                            title = "Mirror",
+                            status = if (state.mirrorEnabled) "On" else "Off",
+                            active = state.mirrorEnabled,
+                            onClick = callbacks.onToggleMirror,
+                            testTag = "setting_quick_mirror",
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickToggleBentoTile(
+                            icon = Icons.Rounded.Vibration,
+                            title = "Haptics",
+                            status = if (state.hapticsEnabled) "On" else "Off",
+                            active = state.hapticsEnabled,
+                            onClick = callbacks.onToggleHaptics,
+                            testTag = "setting_quick_haptics",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        QuickToggleBentoTile(
+                            icon = Icons.Rounded.CropFree,
+                            title = "Box Play",
+                            status = if (state.boxPlayEnabled) "Focus" else "Full",
+                            active = state.boxPlayEnabled,
+                            onClick = { callbacks.onToggleBoxPlay(!state.boxPlayEnabled) },
+                            testTag = "setting_quick_box_play",
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickToggleBentoTile(
+                            icon = Icons.Rounded.ViewInAr,
+                            title = "3D & AR",
+                            status = if (state.enable3dFeatures) "Ready" else "Off",
+                            active = state.enable3dFeatures,
+                            onClick = { callbacks.onToggleEnable3dFeatures(!state.enable3dFeatures) },
+                            testTag = "setting_quick_3d_ar",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Empty search fallback
+        if (!hasAnyResults) {
+            item(key = "settings_empty_search", contentType = "empty") {
                 Surface(
-                    color = scheme.surfaceContainer,
-                    shape = RoundedCornerShape(22.dp),
+                    color = scheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(20.dp),
+                    border = borderStroke,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(24.dp)
@@ -444,20 +512,14 @@ fun SettingsScreen(
                             imageVector = Icons.Rounded.Search,
                             contentDescription = null,
                             tint = scheme.onSurfaceVariant,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(28.dp)
                         )
                         Text(
-                            text = "No settings match \"$normalizedQuery\"",
+                            text = "No settings match \"$q\"",
                             style = MaterialTheme.typography.titleSmallEmphasized,
                             color = scheme.onSurface
                         )
-                        FilledTonalButton(
-                            onClick = { searchQuery = "" },
-                            shapes = ButtonDefaults.shapes(),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("settings_search_empty_clear")
-                        ) {
+                        TextButton(onClick = { searchQuery = "" }) {
                             Text("Clear Search")
                         }
                     }
@@ -465,253 +527,227 @@ fun SettingsScreen(
             }
         }
 
-        // 2. Section: Cloud Backup & Sync
-        if (showCloudSection) {
-            item(key = "cloud_backup_section", contentType = "section") {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    M3SectionHeader(
-                        title = "Google Drive Backup",
-                        subtitle = "Single backup file saved only in your own Google Drive",
-                        icon = if (state.cloudSignedIn) Icons.Rounded.CloudDone else Icons.Rounded.CloudSync,
-                        polygon = MaterialShapes.Cookie9Sided
-                    )
-                    SettingsNavRowCard(
-                        icon = if (state.cloudSignedIn) Icons.Rounded.CloudDone else Icons.Rounded.CloudSync,
-                        polygon = MaterialShapes.Cookie9Sided,
-                        title = if (state.cloudSignedIn) "Your Google Drive" else "Connect Your Google Drive",
-                        subtitle = state.cloudUserLabel,
-                        badgeText = if (state.cloudSyncBusy) "Syncing…" else state.cloudStatusBadge,
-                        shape = RoundedCornerShape(22.dp),
-                        onClick = callbacks.onOpenCloudBackup,
-                        testTag = "setting_cloud_backup_card"
-                    )
-                }
-            }
-        }
-
-        // 3. Section: Appearance & Theme Platter
+        // 4. Appearance & Theme Section (Compact Segmented Cards with 4.dp gaps)
         if (showAppearanceSection) {
-            item(key = "appearance_section", contentType = "section") {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    val activeCustomTheme = state.activeCustomThemeId?.let { id ->
-                        state.customThemes.firstOrNull { it.id == id }
-                    }
-                    M3SectionHeader(
-                        title = "Theme & Appearance",
-                        subtitle = when {
-                            activeCustomTheme != null -> "${state.themeMode.label} · Custom: ${activeCustomTheme.cleanName}"
-                            state.dynamicColorEnabled && supportsDynamic -> "${state.themeMode.label} · Material You Dynamic"
-                            else -> "${state.themeMode.label} · ${state.themePalette.label}"
-                        },
-                        icon = Icons.Rounded.Contrast,
-                        polygon = MaterialShapes.Flower,
-                        trailing = {
-                            Surface(
-                                color = scheme.secondaryContainer,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .m3SpringPress()
-                                    .clip(CircleShape)
-                                    .clickable(onClick = callbacks.onOpenLookAndFeel)
-                                    .testTag("bento_look_and_feel")
-                            ) {
-                                Text(
-                                    text = "Full View",
-                                    style = MaterialTheme.typography.labelMediumEmphasized,
-                                    color = scheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                )
-                            }
-                        }
-                    )
+            item(key = "settings_section_appearance", contentType = "section") {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SettingsGroupLabel("APPEARANCE & THEME")
 
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        // Top segmented card: Brightness Mode + Theme Platter (tonal layering, no HorizontalDivider)
+                    val rowsCount = listOf(
+                        showAppearanceHero,
+                        showKolamPalette,
+                        showTransparentGlass,
+                        showCompactMode,
+                        showSmoothMotion,
+                        showHomeQuickToggle
+                    ).count { it }
+                    var cursor = 0
+
+                    if (showAppearanceHero) {
+                        val shape = segmentedVerticalShape(cursor++, rowsCount)
                         Surface(
-                            color = scheme.surfaceContainer,
-                            shape = segmentedVerticalShape(0, 5),
-                            modifier = Modifier.fillMaxWidth()
+                            color = scheme.surfaceContainerLow,
+                            shape = shape,
+                            border = borderStroke,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("setting_appearance_card")
                         ) {
                             Column(
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(14.dp)
                             ) {
-                                Text(
-                                    text = "Brightness Mode",
-                                    style = MaterialTheme.typography.labelLargeEmphasized,
-                                    color = scheme.onSurfaceVariant
-                                )
                                 ExpressiveThemeModeBar(
                                     selectedMode = state.themeMode,
-                                    onSelectMode = callbacks.onSelectThemeMode,
-                                    testTagPrefix = "settings_theme"
+                                    onSelectMode = callbacks.onSelectThemeMode
                                 )
-                                Surface(
-                                    color = scheme.surfaceContainerLow,
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.padding(12.dp)
+
+                                ThemePlatterStrip(
+                                    selectedPalette = state.themePalette,
+                                    activeCustomThemeId = state.activeCustomThemeId,
+                                    customThemes = state.customThemes,
+                                    dynamicColorEnabled = state.dynamicColorEnabled,
+                                    onSelectDynamic = { callbacks.onToggleDynamicColor(true) },
+                                    onSelectPalette = callbacks.onSelectThemePalette,
+                                    onSelectCustomTheme = callbacks.onSelectCustomTheme,
+                                    onCreateCustomTheme = callbacks.onCreateCustomTheme,
+                                    onEditCustomTheme = callbacks.onEditCustomTheme
+                                )
+
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { callbacks.onToggleDynamicColor(!state.dynamicColorEnabled) }
+                                            .padding(horizontal = 4.dp, vertical = 2.dp)
                                     ) {
-                                        Text(
-                                            text = "Color Platter",
-                                            style = MaterialTheme.typography.labelLargeEmphasized,
-                                            color = scheme.onSurfaceVariant
-                                        )
-                                        ThemePlatterStrip(
-                                            selectedPalette = state.themePalette,
-                                            dynamicColorEnabled = state.dynamicColorEnabled && supportsDynamic,
-                                            customThemes = state.customThemes,
-                                            activeCustomThemeId = state.activeCustomThemeId,
-                                            onSelectDynamic = { callbacks.onToggleDynamicColor(true) },
-                                            onSelectPalette = callbacks.onSelectThemePalette,
-                                            onSelectCustomTheme = callbacks.onSelectCustomTheme,
-                                            onCreateCustomTheme = callbacks.onCreateCustomTheme,
-                                            onEditCustomTheme = callbacks.onEditCustomTheme
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Contrast,
+                                                contentDescription = null,
+                                                tint = if (state.dynamicColorEnabled) scheme.primary else scheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = "Wallpaper Dynamic Color",
+                                                    style = MaterialTheme.typography.labelLargeEmphasized,
+                                                    color = scheme.onSurface
+                                                )
+                                                Text(
+                                                    text = "Use Android Material You tones",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = scheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Switch(
+                                            checked = state.dynamicColorEnabled,
+                                            onCheckedChange = callbacks.onToggleDynamicColor,
+                                            modifier = Modifier.testTag("setting_dynamic_color_switch")
                                         )
                                     }
                                 }
                             }
                         }
+                    }
 
+                    if (showKolamPalette) {
                         SettingsNavRowCard(
                             icon = Icons.Rounded.ColorLens,
-                            polygon = MaterialShapes.Sunny,
-                            title = "Drawing Color Platter",
+                            title = "Kolam Stroke Palette",
                             subtitle = state.activeKolamPaletteName,
-                            shape = segmentedVerticalShape(1, 5),
+                            shape = segmentedVerticalShape(cursor++, rowsCount),
                             onClick = callbacks.onOpenKolamPalettes,
-                            testTag = "setting_color_palettes_card",
+                            testTag = "bento_kolam_palettes",
                             trailing = {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    state.kolamPaletteSwatches.take(4).forEach { col ->
+                                    state.kolamPaletteSwatches.take(4).forEach { swatch ->
                                         Box(
                                             modifier = Modifier
-                                                .size(14.dp)
+                                                .size(13.dp)
                                                 .clip(CircleShape)
-                                                .background(col)
-                                                .border(0.75.dp, scheme.outlineVariant, CircleShape)
+                                                .background(swatch)
+                                                .border(1.dp, scheme.outlineVariant, CircleShape)
                                         )
                                     }
+                                    Spacer(Modifier.width(2.dp))
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                         contentDescription = null,
-                                        tint = scheme.onSurfaceVariant
+                                        tint = scheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
                         )
+                    }
+
+                    if (showTransparentGlass) {
                         SettingsSwitchRow(
                             icon = Icons.Rounded.BlurOn,
-                            polygon = MaterialShapes.Cookie6Sided,
-                            title = "Translucent Glass Panels",
-                            subtitle = "Frosted floating surfaces over the Kolam canvas",
+                            title = "Frosted Glass Bars",
+                            subtitle = "Translucent canvas overlays",
                             checked = state.transparentThemeEnabled,
-                            shape = segmentedVerticalShape(2, 5),
+                            shape = segmentedVerticalShape(cursor++, rowsCount),
                             onCheckedChange = { callbacks.onToggleTransparentTheme() },
-                            testTag = "quick_toggle_transparent_theme"
-                        )
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.Animation,
-                            polygon = MaterialShapes.Clover4Leaf,
-                            title = "Expressive Spring Motion",
-                            subtitle = "Physics springs across controls, tabs & sheets",
-                            checked = state.smoothMotionEnabled,
-                            shape = segmentedVerticalShape(3, 5),
-                            onCheckedChange = { callbacks.onToggleSmoothMotion() },
-                            testTag = "quick_toggle_smooth_motion"
-                        )
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.Compress,
-                            polygon = MaterialShapes.Gem,
-                            title = "Compact Controls",
-                            subtitle = "Tighter vertical density across toolbars and lists",
-                            checked = state.compactModeEnabled,
-                            shape = segmentedVerticalShape(4, 5),
-                            onCheckedChange = { callbacks.onToggleCompactMode() },
-                            testTag = "quick_toggle_compact"
+                            testTag = "setting_transparent_theme"
                         )
                     }
-                }
-            }
-        }
 
-        // 4. Section: Home & Navigation
-        if (showHomeSection) {
-            item(key = "home_section", contentType = "section") {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    M3SectionHeader(
-                        title = "Home & Navigation",
-                        subtitle = "Choose which section opens first on Home",
-                        icon = Icons.Rounded.Home,
-                        polygon = MaterialShapes.Sunny
-                    )
-
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    if (showCompactMode) {
                         SettingsSwitchRow(
-                            icon = Icons.Rounded.Explore,
-                            polygon = MaterialShapes.Cookie6Sided,
-                            title = "Home Quick Toggle",
-                            subtitle = "Show an instant Learn / Explore switcher at the top",
-                            checked = state.homeQuickToggleEnabled,
-                            shape = segmentedVerticalShape(0, 2),
-                            onCheckedChange = callbacks.onToggleHomeQuickToggle,
-                            testTag = "setting_home_quick_toggle"
+                            icon = Icons.Rounded.Compress,
+                            title = "Compact Layout",
+                            subtitle = "Tighter toolbar spacing",
+                            checked = state.compactModeEnabled,
+                            shape = segmentedVerticalShape(cursor++, rowsCount),
+                            onCheckedChange = { callbacks.onToggleCompactMode() },
+                            testTag = "setting_compact_mode"
                         )
+                    }
+
+                    if (showSmoothMotion) {
+                        SettingsSwitchRow(
+                            icon = Icons.Rounded.Animation,
+                            title = "Expressive Motion",
+                            subtitle = "Fluid M3 spring transitions",
+                            checked = state.smoothMotionEnabled,
+                            shape = segmentedVerticalShape(cursor++, rowsCount),
+                            onCheckedChange = { callbacks.onToggleSmoothMotion() },
+                            testTag = "setting_smooth_motion"
+                        )
+                    }
+
+                    if (showHomeQuickToggle) {
+                        val shape = segmentedVerticalShape(cursor, rowsCount)
                         Surface(
-                            color = scheme.surfaceContainer,
-                            shape = segmentedVerticalShape(1, 2),
+                            color = scheme.surfaceContainerLow,
+                            shape = shape,
+                            border = borderStroke,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                             ) {
-                                Text(
-                                    text = "Show First on Home",
-                                    style = MaterialTheme.typography.titleSmallEmphasized,
-                                    color = scheme.onSurface
-                                )
-                                val startTabs = HomeStartTab.entries
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { callbacks.onToggleHomeQuickToggle(!state.homeQuickToggleEnabled) }
+                                ) {
+                                    StitchRowIcon(
+                                        icon = Icons.Rounded.Home,
+                                        highlighted = state.homeQuickToggleEnabled
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Home Start Tab",
+                                            style = MaterialTheme.typography.titleSmallEmphasized,
+                                            color = scheme.onSurface
+                                        )
+                                        Text(
+                                            text = if (state.homeQuickToggleEnabled) "Quick Explore/Learn switch on" else "Start directly on selected tab",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = scheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Switch(
+                                        checked = state.homeQuickToggleEnabled,
+                                        onCheckedChange = { callbacks.onToggleHomeQuickToggle(it) },
+                                        modifier = Modifier.testTag("setting_home_quick_toggle")
+                                    )
+                                }
+
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    startTabs.forEachIndexed { idx, tab ->
-                                        val selected = state.homeStartTab == tab
-                                        val shapes = when (idx) {
-                                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                            startTabs.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                                    HomeStartTab.entries.forEachIndexed { idx, tab ->
+                                        val isSelected = state.homeStartTab == tab
+                                        val btnShapes = if (idx == 0) {
+                                            ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                        } else {
+                                            ButtonGroupDefaults.connectedTrailingButtonShapes()
                                         }
                                         ToggleButton(
-                                            checked = selected,
+                                            checked = isSelected,
                                             onCheckedChange = { callbacks.onSelectHomeStartTab(tab) },
-                                            shapes = shapes,
+                                            shapes = btnShapes,
                                             colors = ToggleButtonDefaults.toggleButtonColors(
                                                 containerColor = scheme.surfaceContainerHigh,
                                                 contentColor = scheme.onSurfaceVariant,
@@ -720,20 +756,19 @@ fun SettingsScreen(
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .heightIn(min = 48.dp)
+                                                .heightIn(min = 38.dp)
                                                 .testTag("setting_home_start_${tab.name.lowercase()}")
                                         ) {
                                             Icon(
                                                 imageVector = if (tab == HomeStartTab.LEARN) Icons.Rounded.School else Icons.Rounded.Explore,
                                                 contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(15.dp)
                                             )
-                                            Spacer(Modifier.width(6.dp))
+                                            Spacer(Modifier.width(5.dp))
                                             Text(
                                                 text = tab.label,
-                                                style = if (selected) MaterialTheme.typography.labelLargeEmphasized
-                                                else MaterialTheme.typography.labelLarge,
-                                                maxLines = 1
+                                                style = if (isSelected) MaterialTheme.typography.labelSmallEmphasized
+                                                else MaterialTheme.typography.labelSmall
                                             )
                                         }
                                     }
@@ -745,212 +780,202 @@ fun SettingsScreen(
             }
         }
 
-        // 5. Section: Studio, Drawing & Learn
-        if (showDrawingSection) {
-            item(key = "studio_drawing_section", contentType = "section") {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    M3SectionHeader(
-                        title = "Studio, Drawing & Learn",
-                        subtitle = "Dot grids, guides, symmetry, haptics & playback",
-                        icon = Icons.Rounded.Palette,
-                        polygon = MaterialShapes.Gem
-                    )
+        // 5. Studio, Canvas & Playback Section
+        if (showStudioSection) {
+            item(key = "settings_section_studio", contentType = "section") {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SettingsGroupLabel("STUDIO & PLAYBACK")
 
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.Flip,
-                            polygon = MaterialShapes.Clover4Leaf,
-                            title = "Mirror Symmetry",
-                            subtitle = "Reflect drawn strokes automatically across symmetry axes",
-                            checked = state.mirrorEnabled,
-                            shape = segmentedVerticalShape(0, 8),
-                            onCheckedChange = { callbacks.onToggleMirror() },
-                            testTag = "quick_toggle_mirror"
-                        )
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.GridOn,
-                            polygon = MaterialShapes.Cookie6Sided,
-                            title = "Show Gate Nodes",
-                            subtitle = "Display interactive gate toggles on the Draw canvas",
-                            checked = state.showGatesEnabled,
-                            shape = segmentedVerticalShape(1, 8),
-                            onCheckedChange = { callbacks.onToggleShowGates() },
-                            testTag = "quick_toggle_gates"
-                        )
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.Vibration,
-                            polygon = MaterialShapes.Sunny,
-                            title = "Haptic Feedback",
-                            subtitle = "Subtle tactile ticks on dot & gate snaps",
-                            checked = state.hapticsEnabled,
-                            shape = segmentedVerticalShape(2, 8),
-                            onCheckedChange = { callbacks.onToggleHaptics() },
-                            testTag = "setting_haptic_vibration"
-                        )
-                        SettingsSwitchRow(
-                            icon = Icons.Rounded.CropFree,
-                            polygon = MaterialShapes.Cookie6Sided,
-                            title = "Box Play Focus",
-                            subtitle = if (state.boxPlayEnabled) {
-                                "Active · Animate strokes inside a movable focus box"
-                            } else {
-                                "Focus Learn playback inside a resizable square region"
-                            },
-                            checked = state.boxPlayEnabled,
-                            shape = segmentedVerticalShape(3, 8),
-                            onCheckedChange = callbacks.onToggleBoxPlay,
-                            testTag = "setting_box_play_main_toggle"
-                        )
+                    val rowsCount = listOf(
+                        showDotsRow,
+                        showLearnStepsRow,
+                        showCanvasGuidesRow,
+                        showSplatterRow,
+                        showMirrorRow && !showQuickGrid,
+                        showGatesRow,
+                        showHapticsRow && !showQuickGrid
+                    ).count { it }
+                    var cursor = 0
+
+                    if (showDotsRow) {
                         SettingsNavRowCard(
-                            icon = Icons.Rounded.Grid4x4,
-                            polygon = MaterialShapes.Cookie6Sided,
-                            title = "Pulli Grid & Saved Dots",
-                            subtitle = "${state.designName} · ${state.designFormula} (${state.dotCount} dots)",
-                            badgeText = "${state.savedDesignCount} saved",
-                            shape = segmentedVerticalShape(4, 8),
+                            icon = Icons.Rounded.GridOn,
+                            title = "Pulli Dot Lattice",
+                            subtitle = "${state.designFormula} · ${state.dotCount} Pulli dots",
+                            badgeText = state.designFormula,
+                            shape = segmentedVerticalShape(cursor++, rowsCount),
                             onClick = callbacks.onOpenCourtyardGrid,
                             testTag = "bento_courtyard_grid"
                         )
+                    }
+
+                    if (showLearnStepsRow) {
                         SettingsNavRowCard(
                             icon = Icons.Rounded.PlayCircle,
-                            polygon = MaterialShapes.Sunny,
-                            title = "Learn, Box Play & Steps",
-                            subtitle = if (state.boxPlayEnabled) {
-                                "Box Play On · ${state.stepDivisionLabel}"
-                            } else {
-                                "Step divisions (${state.stepDivisionLabel}) & playback rules"
-                            },
-                            badgeText = if (state.boxPlayEnabled) "Box On" else null,
-                            shape = segmentedVerticalShape(5, 8),
+                            title = "Learn & Step Playback",
+                            subtitle = if (state.boxPlayEnabled) "Box Play · ${state.stepDivisionLabel}" else state.stepDivisionLabel,
+                            badgeText = if (state.boxPlayEnabled) "Box" else "Step",
+                            shape = segmentedVerticalShape(cursor++, rowsCount),
                             onClick = callbacks.onOpenLearnSteps,
-                            testTag = "bento_playback"
+                            testTag = "bento_learn_steps"
                         )
+                    }
+
+                    if (showCanvasGuidesRow) {
                         SettingsNavRowCard(
                             icon = Icons.Rounded.Tune,
-                            polygon = MaterialShapes.Clover4Leaf,
-                            title = "Canvas & Guides",
-                            subtitle = "HUD, symmetry guides, chalk glow & magnifier loupe",
-                            badgeText = "${state.canvasActiveCount}/7 On",
-                            shape = segmentedVerticalShape(6, 8),
+                            title = "Canvas Guides & Loupe",
+                            subtitle = "Symmetry axes, glow, HUD & magnifier",
+                            badgeText = "${state.canvasActiveCount}/7",
+                            shape = segmentedVerticalShape(cursor++, rowsCount),
                             onClick = callbacks.onOpenCanvasGuides,
                             testTag = "bento_canvas_guides"
                         )
+                    }
+
+                    if (showSplatterRow) {
                         SettingsNavRowCard(
                             icon = Icons.Rounded.Grain,
-                            polygon = MaterialShapes.Flower,
-                            title = "Chalk Splatter Effects",
-                            subtitle = if (state.splatterEnabled) state.splatterSummary else "Paused · Tap to customize grains",
+                            title = "Chalk Splatter FX",
+                            subtitle = if (state.splatterEnabled) state.splatterSummary else "Off",
                             badgeText = if (state.splatterEnabled) "On" else "Off",
-                            shape = segmentedVerticalShape(7, 8),
+                            shape = segmentedVerticalShape(cursor++, rowsCount),
                             onClick = callbacks.onOpenChalkSplatter,
-                            testTag = "setting_custom_splatter_card"
+                            testTag = "bento_chalk_splatter"
+                        )
+                    }
+
+                    if (showMirrorRow && !showQuickGrid) {
+                        SettingsSwitchRow(
+                            icon = Icons.Rounded.Flip,
+                            title = "Mirror Symmetry",
+                            subtitle = "Mirror strokes across axes in Draw",
+                            checked = state.mirrorEnabled,
+                            shape = segmentedVerticalShape(cursor++, rowsCount),
+                            onCheckedChange = { callbacks.onToggleMirror() },
+                            testTag = "setting_mirror_draw"
+                        )
+                    }
+
+                    if (showGatesRow) {
+                        SettingsSwitchRow(
+                            icon = Icons.Rounded.Grid4x4,
+                            title = "Show Weave Gates",
+                            subtitle = "Display interactive gate nodes on canvas",
+                            checked = state.showGatesEnabled,
+                            shape = segmentedVerticalShape(cursor++, rowsCount),
+                            onCheckedChange = { callbacks.onToggleShowGates() },
+                            testTag = "setting_show_gates"
+                        )
+                    }
+
+                    if (showHapticsRow && !showQuickGrid) {
+                        SettingsSwitchRow(
+                            icon = Icons.Rounded.Vibration,
+                            title = "Tactile Haptics",
+                            subtitle = "Subtle vibration on dot snaps & steps",
+                            checked = state.hapticsEnabled,
+                            shape = segmentedVerticalShape(cursor, rowsCount),
+                            onCheckedChange = { callbacks.onToggleHaptics() },
+                            testTag = "setting_haptics"
                         )
                     }
                 }
             }
         }
 
-        // 6. Section: 3D, AR & Export
-        if (showArAndShareSection) {
-            item(key = "ar_export_section", contentType = "section") {
-                val showArRows = isSearching || selectedFilter != SettingsCategoryFilter.CLOUD_SHARE
-                val showShareRows = isSearching || selectedFilter != SettingsCategoryFilter.AR_3D
+        // 6. 3D & AR Camera Section
+        if (showArSection) {
+            item(key = "settings_section_ar", contentType = "section") {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SettingsGroupLabel("3D & AR FLOOR PROJECTION")
 
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    M3SectionHeader(
-                        title = when {
-                            showArRows && showShareRows -> "3D, AR & Export"
-                            showArRows -> "3D & AR Features"
-                            else -> "Watermark & Export"
-                        },
-                        subtitle = if (showArRows) {
-                            "3D/AR tools, camera placement, watermark & exports"
-                        } else {
-                            "Brand watermark badge & PNG / SVG / PDF export"
-                        },
-                        icon = if (showArRows) Icons.Rounded.ViewInAr else Icons.Rounded.Share,
-                        polygon = MaterialShapes.Cookie9Sided
-                    )
-
-                    val rowCount = (if (showArRows) (if (state.enable3dFeatures) 2 else 1) else 0) +
-                        (if (showShareRows) 2 else 0)
+                    val rowsCount = listOf(show3dToggleRow, showArToolsRow).count { it }
                     var cursor = 0
 
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (showArRows) {
-                            SettingsSwitchRow(
-                                icon = Icons.Rounded.ViewInAr,
-                                polygon = MaterialShapes.Cookie9Sided,
-                                title = "3D & AR Features",
-                                subtitle = if (state.enable3dFeatures) {
-                                    "On · AR camera tab, 3D scanner & Pure 3D models"
-                                } else {
-                                    "Off · All 3D scanner & AR camera tools hidden"
-                                },
-                                checked = state.enable3dFeatures,
-                                shape = segmentedVerticalShape(cursor++, rowCount),
-                                onCheckedChange = callbacks.onToggleEnable3dFeatures,
-                                testTag = "setting_enable_3d_features"
-                            )
-                            if (state.enable3dFeatures) {
-                                SettingsNavRowCard(
-                                    icon = Icons.Rounded.ViewInAr,
-                                    polygon = MaterialShapes.Gem,
-                                    title = "AR Camera Placement",
-                                    subtitle = state.arSummaryLabel,
-                                    badgeText = if (state.arActiveOptionalCount > 0) "${state.arActiveOptionalCount} On" else "Default",
-                                    shape = segmentedVerticalShape(cursor++, rowCount),
-                                    onClick = callbacks.onOpenArCamera,
-                                    testTag = "bento_ar_camera"
-                                )
-                            }
-                        }
+                    if (show3dToggleRow) {
+                        SettingsSwitchRow(
+                            icon = Icons.Rounded.ViewInAr,
+                            title = "Enable 3D & AR Studio",
+                            subtitle = "Live floor/wall projection & 3D relief",
+                            checked = state.enable3dFeatures,
+                            shape = segmentedVerticalShape(cursor++, rowsCount),
+                            onCheckedChange = callbacks.onToggleEnable3dFeatures,
+                            testTag = "setting_enable_3d_features"
+                        )
+                    }
 
-                        if (showShareRows) {
-                            SettingsShareWatermarkCard(
-                                watermarkEnabled = state.watermarkEnabled,
-                                watermarkName = state.shareWatermarkName,
-                                shape = segmentedVerticalShape(cursor++, rowCount),
-                                onToggleWatermarkEnabled = callbacks.onToggleWatermarkEnabled,
-                                onWatermarkChange = callbacks.onUpdateShareWatermarkName,
-                                onResetWatermark = callbacks.onResetShareWatermarkName
-                            )
-                            SettingsNavRowCard(
-                                icon = Icons.Rounded.Share,
-                                polygon = MaterialShapes.Cookie6Sided,
-                                title = "Export & Share",
-                                subtitle = "High-res PNG, Vector SVG & Printable A4 PDF",
-                                shape = segmentedVerticalShape(cursor, rowCount),
-                                onClick = callbacks.onOpenExportShare,
-                                testTag = "bento_export_share"
-                            )
-                        }
+                    if (showArToolsRow) {
+                        SettingsNavRowCard(
+                            icon = Icons.Rounded.Palette,
+                            title = "AR Camera & Alignment",
+                            subtitle = state.arSummaryLabel,
+                            badgeText = if (state.arActiveOptionalCount > 0) "${state.arActiveOptionalCount} On" else "Auto",
+                            shape = segmentedVerticalShape(cursor, rowsCount),
+                            onClick = callbacks.onOpenArCamera,
+                            testTag = "bento_ar_camera"
+                        )
                     }
                 }
             }
         }
 
-        // 7. Clean Preferences Reset Footer
+        // 7. Cloud Backup, Watermark & Export Section
+        if (showCloudShareSection) {
+            item(key = "settings_section_cloud", contentType = "section") {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SettingsGroupLabel("CLOUD & EXPORT")
+
+                    val rowsCount = listOf(showCloudRow, showWatermarkRow, showExportRow).count { it }
+                    var cursor = 0
+
+                    if (showCloudRow) {
+                        SettingsNavRowCard(
+                            icon = if (state.cloudSignedIn) Icons.Rounded.CloudDone else Icons.Rounded.CloudSync,
+                            title = "Google Drive Backup",
+                            subtitle = state.cloudUserLabel,
+                            badgeText = if (state.cloudSyncBusy) "Syncing…" else state.cloudStatusBadge,
+                            shape = segmentedVerticalShape(cursor++, rowsCount),
+                            onClick = callbacks.onOpenCloudBackup,
+                            testTag = "bento_cloud_backup"
+                        )
+                    }
+
+                    if (showWatermarkRow) {
+                        SettingsShareWatermarkCard(
+                            watermarkEnabled = state.watermarkEnabled,
+                            watermarkName = state.shareWatermarkName,
+                            shape = segmentedVerticalShape(cursor++, rowsCount),
+                            onToggleWatermarkEnabled = callbacks.onToggleWatermarkEnabled,
+                            onWatermarkChange = callbacks.onUpdateShareWatermarkName,
+                            onResetWatermark = callbacks.onResetShareWatermarkName
+                        )
+                    }
+
+                    if (showExportRow) {
+                        SettingsNavRowCard(
+                            icon = Icons.Rounded.Share,
+                            title = "Export & Share",
+                            subtitle = "High-res PNG, Vector SVG & Printable PDF",
+                            shape = segmentedVerticalShape(cursor, rowsCount),
+                            onClick = callbacks.onOpenExportShare,
+                            testTag = "bento_export_share"
+                        )
+                    }
+                }
+            }
+        }
+
+        // 8. Clean Preferences Reset Footer
         if (showResetSection) {
             item(key = "settings_reset_footer", contentType = "footer") {
                 Surface(
-                    color = scheme.surfaceContainer,
-                    shape = RoundedCornerShape(22.dp),
+                    color = scheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.25f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .clickable { showResetConfirm = true }
                         .testTag("setting_reset_defaults_card")
                 ) {
@@ -959,28 +984,34 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 64.dp)
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .heightIn(min = 56.dp)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        OrionPolygonBadge(
-                            icon = Icons.Rounded.RestartAlt,
-                            polygon = MaterialShapes.Cookie6Sided,
-                            containerColor = scheme.errorContainer.copy(alpha = 0.72f),
-                            contentColor = scheme.onErrorContainer,
-                            size = 40.dp,
-                            iconSize = 20.dp
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(scheme.errorContainer.copy(alpha = 0.72f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.RestartAlt,
+                                contentDescription = null,
+                                tint = scheme.onErrorContainer,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Reset Preferences to Defaults",
+                                text = "Reset Preferences",
                                 style = MaterialTheme.typography.titleSmallEmphasized,
                                 color = scheme.onSurface
                             )
                             Text(
-                                text = "Restores theme, guides & AR toggles — keeps all saved designs",
+                                text = "Restores defaults · keeps all saved designs",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant,
-                                maxLines = 2,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -1032,9 +1063,111 @@ fun SettingsScreen(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
+private fun SettingsGroupLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmallEmphasized,
+        fontFamily = RobotoMonoFontFamily,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 2.dp)
+    )
+}
+
+@Composable
+private fun StitchRowIcon(
+    icon: ImageVector,
+    highlighted: Boolean = false
+) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(if (highlighted) scheme.primaryContainer else scheme.surfaceContainerHigh)
+            .border(
+                width = 1.dp,
+                color = if (highlighted) scheme.primary.copy(alpha = 0.35f) else scheme.outlineVariant.copy(alpha = 0.55f),
+                shape = CircleShape
+            )
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (highlighted) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun QuickToggleBentoTile(
+    icon: ImageVector,
+    title: String,
+    status: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        color = if (active) scheme.primaryContainer.copy(alpha = 0.72f) else scheme.surfaceContainerLow,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (active) scheme.primary.copy(alpha = 0.45f) else scheme.outlineVariant.copy(alpha = 0.55f)
+        ),
+        modifier = modifier
+            .heightIn(min = 56.dp)
+            .m3SpringPress(pressedScale = 0.97f)
+            .testTag(testTag)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(if (active) scheme.primary else scheme.surfaceContainerHigh)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (active) scheme.onPrimary else scheme.onSurfaceVariant,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    color = if (active) scheme.onPrimaryContainer else scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = RobotoMonoFontFamily,
+                    color = if (active) scheme.onPrimaryContainer.copy(alpha = 0.8f) else scheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
 private fun SettingsSwitchRow(
     icon: ImageVector,
-    polygon: RoundedPolygon,
     title: String,
     subtitle: String,
     checked: Boolean,
@@ -1044,8 +1177,9 @@ private fun SettingsSwitchRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(
-        color = scheme.surfaceContainer,
+        color = scheme.surfaceContainerLow,
         shape = shape,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.50f)),
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
@@ -1056,17 +1190,10 @@ private fun SettingsSwitchRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 66.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .heightIn(min = 58.dp)
+                .padding(horizontal = 14.dp, vertical = 9.dp)
         ) {
-            OrionPolygonBadge(
-                icon = icon,
-                polygon = polygon,
-                containerColor = if (checked) scheme.primaryContainer else scheme.surfaceContainerHigh,
-                contentColor = if (checked) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                size = 40.dp,
-                iconSize = 20.dp
-            )
+            StitchRowIcon(icon = icon, highlighted = checked)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
@@ -1079,7 +1206,7 @@ private fun SettingsSwitchRow(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -1100,16 +1227,16 @@ private fun SettingsNavRowCard(
     subtitle: String,
     onClick: () -> Unit,
     testTag: String,
-    polygon: RoundedPolygon = MaterialShapes.Cookie6Sided,
-    shape: Shape = RoundedCornerShape(20.dp),
+    shape: Shape = RoundedCornerShape(18.dp),
     badgeText: String? = null,
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(
-        color = scheme.surfaceContainer,
+        color = scheme.surfaceContainerLow,
         shape = shape,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.50f)),
         modifier = modifier
             .fillMaxWidth()
             .m3SpringPress(pressedScale = 0.985f)
@@ -1122,17 +1249,10 @@ private fun SettingsNavRowCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 66.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .heightIn(min = 58.dp)
+                .padding(horizontal = 14.dp, vertical = 9.dp)
         ) {
-            OrionPolygonBadge(
-                icon = icon,
-                polygon = polygon,
-                containerColor = scheme.secondaryContainer,
-                contentColor = scheme.onSecondaryContainer,
-                size = 40.dp,
-                iconSize = 20.dp
-            )
+            StitchRowIcon(icon = icon, highlighted = false)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
@@ -1154,17 +1274,18 @@ private fun SettingsNavRowCard(
             } else {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     if (!badgeText.isNullOrBlank()) {
                         Surface(
-                            color = scheme.primaryContainer,
+                            color = scheme.secondaryContainer,
                             shape = CircleShape
                         ) {
                             Text(
                                 text = badgeText,
                                 style = MaterialTheme.typography.labelSmallEmphasized,
-                                color = scheme.onPrimaryContainer,
+                                fontFamily = RobotoMonoFontFamily,
+                                color = scheme.onSecondaryContainer,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
@@ -1172,7 +1293,8 @@ private fun SettingsNavRowCard(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                         contentDescription = null,
-                        tint = scheme.onSurfaceVariant
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -1207,17 +1329,18 @@ private fun SettingsShareWatermarkCard(
     val isModified = draftName.trim() != AppSettings.DEFAULT_SHARE_WATERMARK
 
     Surface(
-        color = scheme.surfaceContainer,
+        color = scheme.surfaceContainerLow,
         shape = shape,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.50f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("setting_share_watermark_card")
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1226,31 +1349,20 @@ private fun SettingsShareWatermarkCard(
                     .fillMaxWidth()
                     .clickable { onToggleWatermarkEnabled(!watermarkEnabled) }
             ) {
-                OrionPolygonBadge(
-                    icon = Icons.Rounded.Badge,
-                    polygon = MaterialShapes.Cookie9Sided,
-                    containerColor = if (watermarkEnabled) scheme.primaryContainer else scheme.surfaceContainerHigh,
-                    contentColor = if (watermarkEnabled) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                    size = 40.dp,
-                    iconSize = 20.dp
-                )
+                StitchRowIcon(icon = Icons.Rounded.Badge, highlighted = watermarkEnabled)
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Watermark",
+                        text = "Export Watermark",
                         style = MaterialTheme.typography.titleSmallEmphasized,
                         color = scheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (watermarkEnabled) {
-                            "On · Camera photos, 3D captures & exports"
-                        } else {
-                            "Off · Clean unmarked photos, 3D & exports"
-                        },
+                        text = if (watermarkEnabled) resolvedPreview else "Off · Unmarked exports",
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -1268,111 +1380,41 @@ private fun SettingsShareWatermarkCard(
                 exit = shrinkVertically(animationSpec = motionScheme.defaultSpatialSpec()) +
                     fadeOut(animationSpec = motionScheme.fastEffectsSpec())
             ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedTextField(
-                        value = draftName,
-                        onValueChange = { incoming ->
-                            val cleaned = incoming
-                                .replace('\n', ' ')
-                                .take(AppSettings.MAX_WATERMARK_LENGTH)
-                            draftName = cleaned
-                            onWatermarkChange(cleaned)
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        label = { Text("Watermark label") },
-                        placeholder = { Text(AppSettings.DEFAULT_SHARE_WATERMARK) },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                        trailingIcon = {
-                            if (draftName.isNotEmpty() && draftName != AppSettings.DEFAULT_SHARE_WATERMARK) {
-                                IconButton(
-                                    onClick = {
-                                        draftName = ""
-                                        onWatermarkChange("")
-                                    },
-                                    modifier = Modifier.testTag("setting_watermark_clear_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Clear watermark text"
-                                    )
-                                }
-                            }
-                        },
-                        supportingText = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
+                OutlinedTextField(
+                    value = draftName,
+                    onValueChange = { incoming ->
+                        val cleaned = incoming
+                            .replace('\n', ' ')
+                            .take(AppSettings.MAX_WATERMARK_LENGTH)
+                        draftName = cleaned
+                        onWatermarkChange(cleaned)
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    label = { Text("Watermark label") },
+                    placeholder = { Text(AppSettings.DEFAULT_SHARE_WATERMARK) },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                    trailingIcon = {
+                        if (isModified) {
+                            IconButton(
+                                onClick = {
+                                    draftName = AppSettings.DEFAULT_SHARE_WATERMARK
+                                    onResetWatermark()
+                                },
+                                modifier = Modifier.testTag("setting_watermark_reset_btn")
                             ) {
-                                Text(
-                                    text = "Preview badge:",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = scheme.onSurfaceVariant
+                                Icon(
+                                    imageVector = Icons.Rounded.Replay,
+                                    contentDescription = "Reset share watermark to default"
                                 )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    if (isModified) {
-                                        Surface(
-                                            color = scheme.secondaryContainer,
-                                            shape = CircleShape,
-                                            modifier = Modifier
-                                                .m3SpringPress()
-                                                .clip(CircleShape)
-                                                .clickable {
-                                                    draftName = AppSettings.DEFAULT_SHARE_WATERMARK
-                                                    onResetWatermark()
-                                                }
-                                                .testTag("setting_watermark_reset_btn")
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Replay,
-                                                    contentDescription = "Reset share watermark to default",
-                                                    tint = scheme.onSecondaryContainer,
-                                                    modifier = Modifier.size(13.dp)
-                                                )
-                                                Text(
-                                                    text = "Reset",
-                                                    style = MaterialTheme.typography.labelSmallEmphasized,
-                                                    color = scheme.onSecondaryContainer
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Surface(
-                                        color = scheme.primaryContainer,
-                                        shape = CircleShape,
-                                        border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.5f))
-                                    ) {
-                                        Text(
-                                            text = resolvedPreview,
-                                            style = MaterialTheme.typography.labelSmallEmphasized,
-                                            fontWeight = FontWeight.Bold,
-                                            color = scheme.onPrimaryContainer,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
                             }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("setting_watermark_name_input")
-                    )
-                }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("setting_watermark_name_input")
+                )
             }
         }
     }

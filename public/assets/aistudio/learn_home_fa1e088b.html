@@ -1,0 +1,512 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Learn (Home) — Kolam Muggulu</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#E8A062',
+        'on-primary': '#3D1D00',
+        'primary-container': '#5A3620',
+        'on-primary-container': '#FFDCC2',
+        'secondary': '#D7A98C',
+        'on-secondary': '#3B2212',
+        'secondary-container': '#5A3620',
+        'on-secondary-container': '#FFDCC2',
+        'tertiary': '#22C55E',
+        'on-tertiary': '#002E10',
+        'tertiary-container': '#0F3D20',
+        'on-tertiary-container': '#86EFAC',
+        'error': '#FFB4AB',
+        'on-error': '#690005',
+        'error-container': '#93000A',
+        'on-error-container': '#FFDAD6',
+        'background': '#141214',
+        'on-background': '#F2ECEE',
+        'surface': '#141214',
+        'surface-dim': '#0F0D0F',
+        'surface-container-low': '#1E1B1E',
+        'surface-container': '#262225',
+        'surface-container-high': '#302B2F',
+        'surface-container-highest': '#3B3539',
+        'on-surface': '#F2ECEE',
+        'on-surface-variant': '#C7BDBF',
+        'outline': '#8E8386',
+        'outline-variant': '#3A3337',
+        'kolam-gold': '#F5C451',
+        'kolam-coral': '#F97316',
+        'kolam-magenta': '#EC4899',
+        'kolam-teal': '#14B8A6',
+        'scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        '2xl': '28px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Outfit"', 'sans-serif'],
+        'headline': ['"Outfit"', 'sans-serif'],
+        'title': ['"Outfit"', 'sans-serif'],
+        'body': ['"Ubuntu"', 'sans-serif'],
+        'label': ['"Outfit"', 'sans-serif'],
+        'mono': ['"Roboto Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'headline-lg-mobile': ['20px', { lineHeight: '26px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'shape-morph': '220ms',
+        'surface-enter': '280ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'shape-morph': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'cubic-bezier(0.2, 0, 0, 1)',
+        'shape-morph': 'cubic-bezier(0.34, 1.56, 0.64, 1)',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&amp;family=Ubuntu:wght@400;500;700&amp;family=Roboto+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+    .kolam-grid-bg {
+      background-image: radial-gradient(circle, rgba(242, 236, 238, 0.08) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+    input[type="range"].amber-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+    input[type="range"].amber-slider::-webkit-slider-runnable-track {
+      height: 4px;
+      border-radius: 9999px;
+      background: #3A3337;
+    }
+    input[type="range"].amber-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 9999px;
+      background: #E8A062;
+      margin-top: -6px;
+      border: 2px solid #141214;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body min-h-[884px] flex justify-center" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+  <div class="w-full max-w-[390px] min-h-[884px] bg-surface relative flex flex-col justify-between overflow-hidden kolam-grid-bg" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Top Chrome: Compact App Bar + Floating Control Strip -->
+    <div class="relative z-20 flex flex-col gap-gutter-sm px-page-margin pt-gutter-md">
+      <!-- Compact Top App Bar -->
+      <header class="flex items-center justify-between gap-gutter-sm">
+        <div class="min-w-0">
+          <h1 class="font-headline text-title-md text-on-surface truncate" data-design-text-token="title-md">Muggulu (3.2) 1-9-1</h1>
+          <p class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">41 Pulli · 3 loops</p>
+        </div>
+        <div class="flex items-center gap-gutter-xs shrink-0">
+          <button type="button" aria-label="Toggle dot grid" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-surface-container-low text-on-surface-variant border border-outline-variant hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">grid_on</span>
+          </button>
+          <button type="button" aria-label="Switch theme" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-surface-container-low text-on-surface-variant border border-outline-variant hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">contrast</span>
+          </button>
+          <button type="button" aria-label="Share pattern" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-surface-container-low text-on-surface-variant border border-outline-variant hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">share</span>
+          </button>
+          <button type="button" aria-label="Studio settings" class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-surface-container-low text-on-surface-variant border border-outline-variant hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">settings</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Floating Single-Row Control Strip -->
+      <div class="flex items-center justify-between gap-gutter-xs relative">
+        <!-- Left: M3 Expressive Split Button (Learn | ▾) -->
+        <div class="relative inline-flex items-center">
+          <button id="mode-toggle-btn" type="button" class="inline-flex items-center gap-1.5 pl-3 pr-2.5 py-1.5 rounded-l-full rounded-r-sm bg-secondary-container text-on-secondary-container border border-outline-variant font-label text-label-md transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">school</span>
+            <span id="mode-label" data-design-text-token="label-md">Learn</span>
+          </button>
+          <button id="split-menu-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="split-stats-menu" aria-label="Mode and pattern stats" class="inline-flex items-center justify-center px-2 py-1.5 rounded-r-full rounded-l-sm bg-secondary-container text-on-secondary-container border border-l-0 border-outline-variant hover:brightness-110 transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_drop_down</span>
+          </button>
+
+          <!-- Grouped Menu with Pattern Stats -->
+          <div id="split-stats-menu" hidden class="absolute left-0 top-11 w-64 rounded-xl bg-surface-container-low border border-outline-variant p-gutter-sm flex flex-col gap-gutter-sm shadow-xl z-30">
+            <div class="rounded-lg bg-surface-container p-gutter-sm flex flex-col gap-1">
+              <span class="font-label text-label-sm text-primary uppercase tracking-wider" data-design-text-token="label-sm">Mode</span>
+              <button type="button" data-mode="Learn" class="mode-option flex items-center justify-between px-gutter-sm py-1.5 rounded-full bg-secondary-container text-on-secondary-container text-left">
+                <span class="font-label text-label-md" data-design-text-token="label-md">Learn Studio</span>
+                <span class="material-symbols-outlined text-[16px] text-primary" aria-hidden="true">check</span>
+              </button>
+              <button type="button" data-mode="Explore" class="mode-option flex items-center justify-between px-gutter-sm py-1.5 rounded-full text-on-surface hover:bg-surface-container-high text-left">
+                <span class="font-label text-label-md" data-design-text-token="label-md">Explore Gallery</span>
+              </button>
+            </div>
+            <div class="rounded-lg bg-surface-container p-gutter-sm flex flex-col gap-1">
+              <span class="font-label text-label-sm text-tertiary uppercase tracking-wider" data-design-text-token="label-sm">Pattern Stats</span>
+              <div class="flex items-center justify-between px-gutter-sm py-1">
+                <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Pulli Formula</span>
+                <span class="font-mono text-mono-sm text-on-surface tabular-nums" data-design-text-token="mono-sm">1-9-1 (41)</span>
+              </div>
+              <div class="flex items-center justify-between px-gutter-sm py-1">
+                <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Stroke Length</span>
+                <span class="font-mono text-mono-sm text-primary tabular-nums" data-design-text-token="mono-sm">108.9 cm</span>
+              </div>
+              <div class="flex items-center justify-between px-gutter-sm py-1">
+                <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Closed Loops</span>
+                <span class="font-mono text-mono-sm text-tertiary tabular-nums" data-design-text-token="mono-sm">3 · Part 8/8</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Middle: Compact Tools ▾ Pill with Active Badge -->
+        <div class="relative">
+          <button id="tools-menu-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="tools-grouped-menu" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-surface-container text-on-surface border border-outline-variant font-label text-label-md hover:bg-surface-container-high transition-colors duration-state-change">
+            <span data-design-text-token="label-md">Tools</span>
+            <span id="tools-badge" class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-primary text-on-primary font-mono text-mono-sm tabular-nums" data-design-text-token="mono-sm">3</span>
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_drop_down</span>
+          </button>
+
+          <!-- M3 Expressive Grouped Menu (3 rounded groups, no harsh dividers) -->
+          <ul id="tools-grouped-menu" role="menu" hidden class="absolute left-1/2 -translate-x-1/2 top-11 w-60 rounded-xl bg-surface-container-low border border-outline-variant p-gutter-sm flex flex-col gap-gutter-sm shadow-xl z-30">
+            <li role="presentation" class="rounded-lg bg-surface-container p-gutter-xs flex flex-col gap-1">
+              <span id="grp-practice" class="px-gutter-sm py-0.5 font-label text-label-sm text-primary uppercase tracking-wider" data-design-text-token="label-sm">Practice</span>
+              <ul role="group" aria-labelledby="grp-practice" class="flex flex-col gap-1">
+                <li role="menuitem" class="tool-item flex items-center justify-between px-gutter-sm py-1.5 rounded-full bg-secondary-container text-on-secondary-container cursor-pointer">
+                  <span class="font-body text-body-sm" data-design-text-token="body-sm">Trace Practice</span>
+                  <span class="material-symbols-outlined text-[15px] text-primary" aria-hidden="true">check</span>
+                </li>
+                <li role="menuitem" class="tool-item flex items-center justify-between px-gutter-sm py-1.5 rounded-full text-on-surface hover:bg-surface-container-high cursor-pointer">
+                  <span class="font-body text-body-sm" data-design-text-token="body-sm">Box Play Focus</span>
+                </li>
+                <li role="menuitem" class="tool-item flex items-center justify-between px-gutter-sm py-1.5 rounded-full text-on-surface hover:bg-surface-container-high cursor-pointer">
+                  <span class="font-body text-body-sm" data-design-text-token="body-sm">Full Preview</span>
+                </li>
+              </ul>
+            </li>
+
+            <li role="presentation" class="rounded-lg bg-surface-container p-gutter-xs flex flex-col gap-1">
+              <span id="grp-dots" class="px-gutter-sm py-0.5 font-label text-label-sm text-tertiary uppercase tracking-wider" data-design-text-token="label-sm">Dot Counts</span>
+              <ul role="group" aria-labelledby="grp-dots" class="flex flex-col gap-1">
+                <li role="menuitem" class="tool-item flex items-center justify-between px-gutter-sm py-1.5 rounded-full text-on-surface hover:bg-surface-container-high cursor-pointer">
+                  <span class="font-body text-body-sm" data-design-text-token="body-sm">Rows</span>
+                </li>
+                <li role="menuitem" class="tool-item flex items-center justify-between px-gutter-sm py-1.5 rounded-full bg-tertiary-container text-on-tertiary-container cursor-pointer">
+                  <span class="font-body text-body-sm" data-design-text-token="body-sm">Columns</span>
+                  <span class="material-symbols-outlined text-[15px] text-tertiary" aria-hidden="true">check</span>
+                </li>
+                <li role="menuitem" class="tool-item flex items-center justify-between px-gutter-sm py-1.5 rounded-full text-on-surface hover:bg-surface-container-high cursor-pointer">
+                  <span class="font-body text-body-sm" data-design-text-token="body-sm">Both</span>
+                </li>
+              </ul>
+            </li>
+
+            <li role="presentation" class="rounded-lg bg-surface-container p-gutter-xs flex flex-col gap-1">
+              <span id="grp-playback" class="px-gutter-sm py-0.5 font-label text-label-sm text-secondary uppercase tracking-wider" data-design-text-token="label-sm">Playback</span>
+              <ul role="group" aria-labelledby="grp-playback" class="flex flex-col gap-1">
+                <li role="menuitem" class="tool-item flex items-center justify-between px-gutter-sm py-1.5 rounded-full bg-secondary-container text-on-secondary-container cursor-pointer">
+                  <span class="font-body text-body-sm" data-design-text-token="body-sm">Loop</span>
+                  <span class="material-symbols-outlined text-[15px] text-primary" aria-hidden="true">check</span>
+                </li>
+                <li role="menuitem" class="tool-item flex items-center justify-between px-gutter-sm py-1.5 rounded-full text-on-surface hover:bg-surface-container-high cursor-pointer">
+                  <span class="font-body text-body-sm" data-design-text-token="body-sm">Speed 1.0x</span>
+                </li>
+                <li role="menuitem" class="tool-item flex items-center justify-between px-gutter-sm py-1.5 rounded-full text-on-surface hover:bg-surface-container-high cursor-pointer">
+                  <span class="font-body text-body-sm" data-design-text-token="body-sm">Rotate 45°</span>
+                </li>
+              </ul>
+            </li>
+          </ul>
+        </div>
+
+        <!-- Right: Compact Segmented Zoom Pill (− | 100% | +) -->
+        <div class="inline-flex items-center rounded-full bg-surface-container border border-outline-variant overflow-hidden">
+          <button id="zoom-out" type="button" aria-label="Zoom out" class="px-2.5 py-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-mono text-mono-sm transition-colors duration-state-change">
+            <span data-design-text-token="mono-sm">−</span>
+          </button>
+          <span id="zoom-value" class="px-1.5 py-1.5 font-mono text-mono-sm text-on-surface tabular-nums" data-design-text-token="mono-sm">100%</span>
+          <button id="zoom-in" type="button" aria-label="Zoom in" class="px-2.5 py-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-mono text-mono-sm transition-colors duration-state-change">
+            <span data-design-text-token="mono-sm">+</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Centerpiece: Full-Bleed Dark Kolam Canvas -->
+    <main class="relative z-10 flex-1 flex items-center justify-center px-gutter-sm py-gutter-md">
+      <div id="kolam-stage" class="relative w-full max-w-[358px] aspect-square flex items-center justify-center transition-transform duration-state-change">
+        <svg viewBox="0 0 360 360" class="w-full h-full overflow-visible" aria-label="Muggulu 1-9-1 Sikku Kolam with 41 Pulli dots">
+          <defs>
+            <filter id="glow-amber" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="2.5" result="blur"></feGaussianBlur>
+              <feMerge>
+                <feMergeNode in="blur"></feMergeNode>
+                <feMergeNode in="SourceGraphic"></feMergeNode>
+              </feMerge>
+            </filter>
+          </defs>
+
+          <!-- Subtle 45-deg diamond guide lines -->
+          <g stroke="#3A3337" stroke-width="0.75" stroke-dasharray="3 4" opacity="0.55">
+            <line x1="180" y1="36" x2="324" y2="180"></line>
+            <line x1="324" y1="180" x2="180" y2="324"></line>
+            <line x1="180" y1="324" x2="36" y2="180"></line>
+            <line x1="36" y1="180" x2="180" y2="36"></line>
+          </g>
+
+          <!-- Loop 1: Outer Gold Sikku Ribbon -->
+          <path d="M 180 28 C 194 28, 198 44, 180 62 C 162 80, 130 80, 118 68 C 106 56, 124 38, 142 56 C 160 74, 160 110, 142 128 C 124 146, 88 146, 70 128 C 52 110, 70 92, 82 104 C 94 116, 94 152, 76 170 C 58 188, 28 194, 28 180 C 28 166, 58 172, 76 190 C 94 208, 94 244, 82 256 C 70 268, 52 250, 70 232 C 88 214, 124 214, 142 232 C 160 250, 160 286, 142 304 C 124 322, 106 304, 118 292 C 130 280, 162 280, 180 298 C 198 316, 194 332, 180 332 C 166 332, 162 316, 180 298 C 198 280, 230 280, 242 292 C 254 304, 236 322, 218 304 C 200 286, 200 250, 218 232 C 236 214, 272 214, 290 232 C 308 250, 290 268, 278 256 C 266 244, 266 208, 284 190 C 302 172, 332 166, 332 180 C 332 194, 302 188, 284 170 C 266 152, 266 116, 278 104 C 290 92, 308 110, 290 128 C 272 146, 236 146, 218 128 C 200 110, 200 74, 218 56 C 236 38, 254 56, 242 68 C 230 80, 198 80, 180 62 C 162 44, 166 28, 180 28 Z" fill="none" stroke="#F5C451" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow-amber)"></path>
+
+          <!-- Loop 2: Coral Orange Interweaving Curves -->
+          <path d="M 180 64 C 202 86, 202 114, 180 136 C 158 158, 158 202, 180 224 C 202 246, 202 274, 180 296 C 158 274, 158 246, 180 224 C 202 202, 202 158, 180 136 C 158 114, 158 86, 180 64 Z" fill="none" stroke="#F97316" stroke-width="2.4" stroke-linecap="round" filter="url(#glow-amber)"></path>
+
+          <!-- Loop 3: Magenta Horizontal & Cross Weaves -->
+          <path d="M 64 180 C 86 158, 114 158, 136 180 C 158 202, 202 202, 224 180 C 246 158, 274 158, 296 180 C 274 202, 246 202, 224 180 C 202 158, 158 158, 136 180 C 114 202, 86 202, 64 180 Z" fill="none" stroke="#EC4899" stroke-width="2.4" stroke-linecap="round" filter="url(#glow-amber)"></path>
+
+          <!-- Loop 4: Teal Inner Diamond Petals -->
+          <path d="M 180 108 C 216 144, 216 144, 252 180 C 216 216, 216 216, 180 252 C 144 216, 144 216, 108 180 C 144 144, 144 144, 180 108 Z" fill="none" stroke="#14B8A6" stroke-width="2.3" stroke-linecap="round" filter="url(#glow-amber)"></path>
+
+          <!-- 41 Crisp White Pulli Dots (1-3-5-7-9-7-5-3-1 Diamond Grid) -->
+          <g fill="#F2ECEE">
+            <!-- Row 1 (1) -->
+            <circle cx="180" cy="44" r="3"></circle>
+            <!-- Row 2 (3) -->
+            <circle cx="146" cy="78" r="3"></circle><circle cx="180" cy="78" r="3"></circle><circle cx="214" cy="78" r="3"></circle>
+            <!-- Row 3 (5) -->
+            <circle cx="112" cy="112" r="3"></circle><circle cx="146" cy="112" r="3"></circle><circle cx="180" cy="112" r="3"></circle><circle cx="214" cy="112" r="3"></circle><circle cx="248" cy="112" r="3"></circle>
+            <!-- Row 4 (7) -->
+            <circle cx="78" cy="146" r="3"></circle><circle cx="112" cy="146" r="3"></circle><circle cx="146" cy="146" r="3"></circle><circle cx="180" cy="146" r="3"></circle><circle cx="214" cy="146" r="3"></circle><circle cx="248" cy="146" r="3"></circle><circle cx="282" cy="146" r="3"></circle>
+            <!-- Row 5 (9) -->
+            <circle cx="44" cy="180" r="3"></circle><circle cx="78" cy="180" r="3"></circle><circle cx="112" cy="180" r="3"></circle><circle cx="146" cy="180" r="3"></circle>
+            <circle cx="180" cy="180" r="3.5"></circle>
+            <circle cx="214" cy="180" r="3"></circle><circle cx="248" cy="180" r="3"></circle><circle cx="282" cy="180" r="3"></circle><circle cx="316" cy="180" r="3"></circle>
+            <!-- Row 6 (7) -->
+            <circle cx="78" cy="214" r="3"></circle><circle cx="112" cy="214" r="3"></circle><circle cx="146" cy="214" r="3"></circle><circle cx="180" cy="214" r="3"></circle><circle cx="214" cy="214" r="3"></circle><circle cx="248" cy="214" r="3"></circle><circle cx="282" cy="214" r="3"></circle>
+            <!-- Row 7 (5) -->
+            <circle cx="112" cy="248" r="3"></circle><circle cx="146" cy="248" r="3"></circle><circle cx="180" cy="248" r="3"></circle><circle cx="214" cy="248" r="3"></circle><circle cx="248" cy="248" r="3"></circle>
+            <!-- Row 8 (3) -->
+            <circle cx="146" cy="282" r="3"></circle><circle cx="180" cy="282" r="3"></circle><circle cx="214" cy="282" r="3"></circle>
+            <!-- Row 9 (1) -->
+            <circle cx="180" cy="316" r="3"></circle>
+          </g>
+
+          <!-- Center Anchor Ring -->
+          <circle cx="180" cy="180" r="10" fill="none" stroke="#F2ECEE" stroke-width="2.5"></circle>
+
+          <!-- Emerald-Outlined Dot-Count Badges (1, 3, 5, 3, 1) beside column edges -->
+          <g font-family="Roboto Mono, monospace" font-size="10" font-weight="500" text-anchor="middle" dominant-baseline="central">
+            <g transform="translate(320, 44)">
+              <circle r="9" fill="#0F3D20" stroke="#22C55E" stroke-width="1.25"></circle>
+              <text fill="#86EFAC">1</text>
+            </g>
+            <g transform="translate(320, 112)">
+              <circle r="9" fill="#0F3D20" stroke="#22C55E" stroke-width="1.25"></circle>
+              <text fill="#86EFAC">3</text>
+            </g>
+            <g transform="translate(338, 180)">
+              <circle r="9" fill="#0F3D20" stroke="#22C55E" stroke-width="1.25"></circle>
+              <text fill="#86EFAC">5</text>
+            </g>
+            <g transform="translate(320, 248)">
+              <circle r="9" fill="#0F3D20" stroke="#22C55E" stroke-width="1.25"></circle>
+              <text fill="#86EFAC">3</text>
+            </g>
+            <g transform="translate(320, 316)">
+              <circle r="9" fill="#0F3D20" stroke="#22C55E" stroke-width="1.25"></circle>
+              <text fill="#86EFAC">1</text>
+            </g>
+          </g>
+        </svg>
+      </div>
+    </main>
+
+    <!-- Bottom Chrome: Step Scrubber + Playback Pill + Floating Nav Dock -->
+    <div class="relative z-20 flex flex-col items-center gap-gutter-sm px-page-margin pb-gutter-lg">
+      <!-- Slim Horizontal Step Scrubber Pill -->
+      <div class="w-full rounded-full bg-surface-container-low border border-outline-variant px-3 py-1.5 flex items-center gap-gutter-sm">
+        <span id="step-readout" class="font-mono text-mono-sm text-on-surface tabular-nums min-w-5 text-center" data-design-text-token="mono-sm">0</span>
+        <button id="step-dec" type="button" aria-label="Decrease step" class="w-6 h-6 rounded-full bg-surface-container text-on-surface-variant hover:text-on-surface flex items-center justify-center font-mono text-mono-sm">−</button>
+        <input id="step-slider" type="range" min="0" max="41" value="18" aria-label="Pattern step progress" class="amber-slider flex-1">
+        <button id="step-inc" type="button" aria-label="Increase step" class="w-6 h-6 rounded-full bg-surface-container text-on-surface-variant hover:text-on-surface flex items-center justify-center font-mono text-mono-sm">+</button>
+        <span class="px-2 py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-mono text-mono-sm tabular-nums" data-design-text-token="mono-sm">÷2</span>
+      </div>
+
+      <!-- Floating Playback Pill Bar -->
+      <div class="w-full rounded-2xl bg-surface-container-low border border-outline-variant px-3 py-2 flex items-center justify-between shadow-lg">
+        <button type="button" aria-label="Hide UI overlays" class="w-10 h-10 rounded-full bg-surface-container text-on-surface-variant hover:text-on-surface flex items-center justify-center transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">visibility_off</span>
+        </button>
+        <button type="button" aria-label="Previous step" class="w-10 h-10 rounded-full bg-surface-container text-on-surface hover:bg-surface-container-high flex items-center justify-center transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">skip_previous</span>
+        </button>
+        <button id="play-fab" type="button" aria-label="Play or pause pattern" class="w-12 h-12 rounded-lg bg-primary text-on-primary flex items-center justify-center transition-transform duration-shape-morph ease-shape-morph active:scale-95">
+          <span id="play-icon" class="material-symbols-outlined text-[26px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">play_arrow</span>
+        </button>
+        <button type="button" aria-label="Next step" class="w-10 h-10 rounded-full bg-surface-container text-on-surface hover:bg-surface-container-high flex items-center justify-center transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">skip_next</span>
+        </button>
+        <button id="fav-btn" type="button" aria-label="Toggle favorite" aria-pressed="true" class="w-10 h-10 rounded-lg bg-secondary-container text-primary flex items-center justify-center transition-transform duration-state-change active:scale-95">
+          <span class="material-symbols-outlined text-[20px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">favorite</span>
+        </button>
+      </div>
+
+      <!-- Floating Bottom Navigation Dock (Shared Shell) -->
+      <nav data-component-id="tabs-with-icon" data-component-type="tabs" data-component-variant="with-icon" aria-label="Primary navigation" class="w-full rounded-full bg-surface-container-low border border-outline-variant p-1.5 shadow-xl">
+        <div role="tablist" aria-label="Studio sections" class="grid grid-cols-4 gap-1">
+          <a role="tab" href="../learn-home/LearnHome.html" aria-selected="true" class="flex flex-col items-center justify-center py-1.5 px-2 rounded-full bg-secondary-container text-on-secondary-container transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-[20px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">school</span>
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">Home</span>
+          </a>
+          <a role="tab" href="../draw-studio/DrawStudio.html" aria-selected="false" class="flex flex-col items-center justify-center py-1.5 px-2 rounded-full text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">draw</span>
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">Draw</span>
+          </a>
+          <a role="tab" href="../ar-projection/ARProjection.html" aria-selected="false" class="flex flex-col items-center justify-center py-1.5 px-2 rounded-full text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">view_in_ar</span>
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">AR</span>
+          </a>
+          <a role="tab" href="../saved-explore/SavedExplore.html" aria-selected="false" class="flex flex-col items-center justify-center py-1.5 px-2 rounded-full text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">photo_library</span>
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">Saved</span>
+          </a>
+        </div>
+      </nav>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const splitBtn = document.getElementById('split-menu-btn');
+      const splitMenu = document.getElementById('split-stats-menu');
+      const toolsBtn = document.getElementById('tools-menu-btn');
+      const toolsMenu = document.getElementById('tools-grouped-menu');
+      const modeLabel = document.getElementById('mode-label');
+
+      splitBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const open = splitMenu.hasAttribute('hidden');
+        toolsMenu.setAttribute('hidden', '');
+        toolsBtn.setAttribute('aria-expanded', 'false');
+        if (open) {
+          splitMenu.removeAttribute('hidden');
+          splitBtn.setAttribute('aria-expanded', 'true');
+        } else {
+          splitMenu.setAttribute('hidden', '');
+          splitBtn.setAttribute('aria-expanded', 'false');
+        }
+      });
+
+      toolsBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const open = toolsMenu.hasAttribute('hidden');
+        splitMenu.setAttribute('hidden', '');
+        splitBtn.setAttribute('aria-expanded', 'false');
+        if (open) {
+          toolsMenu.removeAttribute('hidden');
+          toolsBtn.setAttribute('aria-expanded', 'true');
+        } else {
+          toolsMenu.setAttribute('hidden', '');
+          toolsBtn.setAttribute('aria-expanded', 'false');
+        }
+      });
+
+      document.querySelectorAll('.mode-option').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          modeLabel.textContent = btn.dataset.mode;
+          splitMenu.setAttribute('hidden', '');
+          splitBtn.setAttribute('aria-expanded', 'false');
+        });
+      });
+
+      document.addEventListener('click', () => {
+        splitMenu.setAttribute('hidden', '');
+        splitBtn.setAttribute('aria-expanded', 'false');
+        toolsMenu.setAttribute('hidden', '');
+        toolsBtn.setAttribute('aria-expanded', 'false');
+      });
+
+      let zoom = 100;
+      const zoomVal = document.getElementById('zoom-value');
+      const stage = document.getElementById('kolam-stage');
+      document.getElementById('zoom-in').addEventListener('click', () => {
+        zoom = Math.min(140, zoom + 10);
+        zoomVal.textContent = zoom + '%';
+        stage.style.transform = `scale(${zoom / 100})`;
+      });
+      document.getElementById('zoom-out').addEventListener('click', () => {
+        zoom = Math.max(70, zoom - 10);
+        zoomVal.textContent = zoom + '%';
+        stage.style.transform = `scale(${zoom / 100})`;
+      });
+
+      const slider = document.getElementById('step-slider');
+      const readout = document.getElementById('step-readout');
+      const syncStep = () => { readout.textContent = slider.value; };
+      slider.addEventListener('input', syncStep);
+      document.getElementById('step-dec').addEventListener('click', () => {
+        slider.value = Math.max(0, Number(slider.value) - 1);
+        syncStep();
+      });
+      document.getElementById('step-inc').addEventListener('click', () => {
+        slider.value = Math.min(41, Number(slider.value) + 1);
+        syncStep();
+      });
+
+      const playFab = document.getElementById('play-fab');
+      const playIcon = document.getElementById('play-icon');
+      let playing = false;
+      playFab.addEventListener('click', () => {
+        playing = !playing;
+        playIcon.textContent = playing ? 'pause' : 'play_arrow';
+      });
+    })();
+  </script>
+
+
+</body></html>

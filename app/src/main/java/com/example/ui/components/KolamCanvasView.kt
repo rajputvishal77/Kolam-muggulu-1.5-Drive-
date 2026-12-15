@@ -72,6 +72,8 @@ import com.example.engine.KolamDesign
 import com.example.engine.KolamGeometry
 import com.example.engine.LoopHandleInfo
 import com.example.engine.LoopHandleKey
+import com.example.engine.MarkerBrushStyle
+import com.example.engine.PerfectFreehandEngine
 import com.example.engine.PrastaramEngine
 import com.example.engine.SampledMarkerStroke
 import com.example.engine.SplatterColorSource
@@ -203,10 +205,16 @@ fun KolamStageCanvas(
     activeTool: DrawCanvasTool = if (panMode) DrawCanvasTool.PAN else DrawCanvasTool.WEAVE,
     activeMarkerColorHex: String = "#FDE047",
     activeMarkerWidthDp: Float = 12f,
+    activeMarkerBrushStyle: MarkerBrushStyle = MarkerBrushStyle.CHALK,
+    activeMarkerOpacity: Float = 1f,
+    markerStabilizerEnabled: Boolean = true,
     markerEraserActive: Boolean = false,
     smartLoopCloseEnabled: Boolean = true,
     markerMirrorEnabled: Boolean = false,
     markerDotClearanceEnabled: Boolean = true,
+    ghostGuideEnabled: Boolean = true,
+    highlightActiveStep: Boolean = true,
+    totalStepParts: Int = 1,
     onCommitMarkerStroke: ((List<GridPoint>, Boolean) -> Unit)? = null,
     onEraseMarkerStrokeAt: ((Float, Float, Float, Float, Boolean) -> Boolean)? = null,
     onDrawGestureStart: (() -> Unit)? = null,
@@ -307,10 +315,21 @@ fun KolamStageCanvas(
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
 
-        val rawGridCenterX = (geometry.minX + geometry.maxX) * 0.5f
-        val rawGridCenterY = (geometry.minY + geometry.maxY) * 0.5f
-        val rawSpanX = (geometry.maxX - geometry.minX).coerceAtLeast(1.8f)
-        val rawSpanY = (geometry.maxY - geometry.minY).coerceAtLeast(1.8f)
+        val showDotRulerRows = isLearnMode && design.dots.isNotEmpty() &&
+            (dotCountMode == LearnDotCountMode.ROWS || dotCountMode == LearnDotCountMode.BOTH)
+        val showDotRulerCols = isLearnMode && design.dots.isNotEmpty() &&
+            (dotCountMode == LearnDotCountMode.COLUMNS || dotCountMode == LearnDotCountMode.BOTH)
+        val rulerExtraLeft = if (showDotRulerRows) 0.55f else 0f
+        val rulerExtraTop = if (showDotRulerCols) 0.55f else 0f
+        val fitMinX = geometry.minX - rulerExtraLeft
+        val fitMaxX = geometry.maxX
+        val fitMinY = geometry.minY - rulerExtraTop
+        val fitMaxY = geometry.maxY
+
+        val rawGridCenterX = (fitMinX + fitMaxX) * 0.5f
+        val rawGridCenterY = (fitMinY + fitMaxY) * 0.5f
+        val rawSpanX = (fitMaxX - fitMinX).coerceAtLeast(1.8f)
+        val rawSpanY = (fitMaxY - fitMinY).coerceAtLeast(1.8f)
         val radFit = design.rotationDegrees * PI.toFloat() / 180f
         val absCos = abs(cos(radFit))
         val absSin = abs(sin(radFit))
@@ -320,15 +339,16 @@ fun KolamStageCanvas(
         val topSafePx = with(density) { topSafePadding.toPx() }
         val bottomSafePx = with(density) { bottomSafePadding.toPx() }
         val rawAvailHeightPx = heightPx - topSafePx - bottomSafePx
-        val availHeightPx = rawAvailHeightPx.coerceAtLeast((heightPx * 0.28f).coerceAtLeast(64f))
+        val minAvailHeightPx = with(density) { 72.dp.toPx() }
+        val availHeightPx = rawAvailHeightPx.coerceAtLeast(minAvailHeightPx)
         val safeCenterY = if (rawAvailHeightPx >= 48f) {
             topSafePx + rawAvailHeightPx * 0.5f
         } else {
-            ((topSafePx + (heightPx - bottomSafePx)) * 0.5f).coerceIn(heightPx * 0.25f, heightPx * 0.75f)
+            ((topSafePx + (heightPx - bottomSafePx)) * 0.5f).coerceIn(heightPx * 0.22f, heightPx * 0.78f)
         }
 
-        val fitFillX = if (isLearnMode) 0.86f else 0.84f
-        val fitFillY = if (isLearnMode) 0.84f else 0.82f
+        val fitFillX = if (isLearnMode) 0.88f else 0.86f
+        val fitFillY = if (isLearnMode) 0.88f else 0.86f
         val rawBaseFitScale = min(widthPx * fitFillX / rotSpanX, availHeightPx * fitFillY / rotSpanY)
 
         // Freeze camera center & scale while dragging a green dot so the canvas never jumps under the user's finger
@@ -352,6 +372,7 @@ fun KolamStageCanvas(
         val stageCenterY = safeCenterY + panY
 
         // Keep latest reactive state accessible inside a non-restarting pointerInput block
+        val latestDensity by rememberUpdatedState(density)
         val latestDesign by rememberUpdatedState(design)
         val latestGeometry by rememberUpdatedState(geometry)
         val latestSettings by rememberUpdatedState(settings)
@@ -376,6 +397,7 @@ fun KolamStageCanvas(
         val latestPanMode by rememberUpdatedState(panMode)
         val latestActiveTool by rememberUpdatedState(activeTool)
         val latestActiveMarkerWidthDp by rememberUpdatedState(activeMarkerWidthDp)
+        val latestMarkerStabilizerEnabled by rememberUpdatedState(markerStabilizerEnabled)
         val latestMarkerEraserActive by rememberUpdatedState(markerEraserActive)
         val latestSmartLoopCloseEnabled by rememberUpdatedState(smartLoopCloseEnabled)
         val latestMarkerDotClearanceEnabled by rememberUpdatedState(markerDotClearanceEnabled)
@@ -636,7 +658,7 @@ fun KolamStageCanvas(
                             var hasDraggedSignificantly = false
                             var prevScreenPos = downPos
                             var prevMarkerSampleScreenPos = downPos
-                            val markerSampleSpacingPx = with(density) { 2.8.dp.toPx() }
+                            val markerSampleSpacingPx = with(latestDensity) { 2.8.dp.toPx() }
                             var liveMarkerLength = 0f
                             var eraseGestureUndoRecorded = false
                             var drawAutoCollapsedThisGesture = false
@@ -683,8 +705,11 @@ fun KolamStageCanvas(
                                 isSingleFingerPan = true
                             }
 
+                            val markerStabilizer = PerfectFreehandEngine.OneEuroStabilizer()
                             if (isMarkerPenMode) {
                                 liveMarkerPoints.clear()
+                                markerStabilizer.reset()
+                                markerStabilizer.filter(downPos.x, downPos.y, System.currentTimeMillis())
                                 val startPt = GridPoint(downWx, downWy)
                                 if (latestMarkerDotClearanceEnabled && latestDesign.dots.isNotEmpty()) {
                                     val liveClearanceR = PrastaramEngine.computeMarkerDotClearanceRadius(
@@ -711,7 +736,7 @@ fun KolamStageCanvas(
                                     downWx,
                                     downWy,
                                     latestEffectiveScale,
-                                    density.density,
+                                    latestDensity.density,
                                     true
                                 ) == true
                                 if (erasedDown) {
@@ -884,8 +909,13 @@ fun KolamStageCanvas(
                                         }
 
                                         if (isMarkerPenMode) {
-                                            val (wx, wy) = screenToWorldLive(pos.x, pos.y)
-                                            val stepDist = hypot(pos.x - prevMarkerSampleScreenPos.x, pos.y - prevMarkerSampleScreenPos.y)
+                                            val filteredPos = if (latestMarkerStabilizerEnabled) {
+                                                markerStabilizer.filter(pos.x, pos.y, System.currentTimeMillis())
+                                            } else {
+                                                pos
+                                            }
+                                            val (wx, wy) = screenToWorldLive(filteredPos.x, filteredPos.y)
+                                            val stepDist = hypot(filteredPos.x - prevMarkerSampleScreenPos.x, filteredPos.y - prevMarkerSampleScreenPos.y)
                                             val liveClearanceR = PrastaramEngine.computeMarkerDotClearanceRadius(
                                                 loopRadius = latestDesign.loopRadius,
                                                 strokeWidthDp = latestActiveMarkerWidthDp
@@ -923,11 +953,11 @@ fun KolamStageCanvas(
                                                     }
                                                     liveMarkerPoints.add(nextRaw)
                                                 }
-                                                prevMarkerSampleScreenPos = pos
+                                                prevMarkerSampleScreenPos = filteredPos
                                             }
                                             val snapRadiusGrid = max(
                                                 0.36f,
-                                                with(density) { 22.dp.toPx() } / latestEffectiveScale.coerceAtLeast(16f)
+                                                with(latestDensity) { 22.dp.toPx() } / latestEffectiveScale.coerceAtLeast(16f)
                                             )
                                             val originPt = liveMarkerPoints.firstOrNull()
                                             liveMarkerSnapClosed = latestSmartLoopCloseEnabled &&
@@ -942,7 +972,7 @@ fun KolamStageCanvas(
                                                 wx,
                                                 wy,
                                                 latestEffectiveScale,
-                                                density.density,
+                                                latestDensity.density,
                                                 !eraseGestureUndoRecorded
                                             ) == true
                                             if (erased) {
@@ -1105,10 +1135,15 @@ fun KolamStageCanvas(
                 liveMarkerPoints = liveMarkerPoints,
                 liveMarkerColorHex = activeMarkerColorHex,
                 liveMarkerWidthDp = activeMarkerWidthDp,
+                liveMarkerBrushStyle = activeMarkerBrushStyle,
+                liveMarkerOpacity = activeMarkerOpacity,
                 liveMarkerSnapClosed = liveMarkerSnapClosed,
                 markerEraserActive = markerEraserActive,
                 markerMirrorEnabled = markerMirrorEnabled,
                 markerDotClearanceEnabled = markerDotClearanceEnabled,
+                ghostGuideEnabled = ghostGuideEnabled,
+                highlightActiveStep = highlightActiveStep,
+                totalStepParts = totalStepParts,
                 tracePracticeState = tracePracticeState,
                 dotCountMode = dotCountMode,
                 highlightedDotAxisIsRow = highlightedDotAxisIsRow,
@@ -1209,6 +1244,8 @@ fun KolamStageCanvas(
                         liveMarkerPoints = liveMarkerPoints,
                         liveMarkerColorHex = activeMarkerColorHex,
                         liveMarkerWidthDp = activeMarkerWidthDp,
+                        liveMarkerBrushStyle = activeMarkerBrushStyle,
+                        liveMarkerOpacity = activeMarkerOpacity,
                         liveMarkerSnapClosed = liveMarkerSnapClosed,
                         markerEraserActive = markerEraserActive,
                         markerMirrorEnabled = markerMirrorEnabled,
@@ -1299,10 +1336,15 @@ private fun DrawScope.drawKolamStageContent(
     liveMarkerPoints: List<GridPoint> = emptyList(),
     liveMarkerColorHex: String = "#FDE047",
     liveMarkerWidthDp: Float = 12f,
+    liveMarkerBrushStyle: MarkerBrushStyle = MarkerBrushStyle.CHALK,
+    liveMarkerOpacity: Float = 1f,
     liveMarkerSnapClosed: Boolean = false,
     markerEraserActive: Boolean = false,
     markerMirrorEnabled: Boolean = false,
     markerDotClearanceEnabled: Boolean = true,
+    ghostGuideEnabled: Boolean = true,
+    highlightActiveStep: Boolean = true,
+    totalStepParts: Int = 1,
     tracePracticeState: TracePracticeUiState? = null,
     dotCountMode: LearnDotCountMode = LearnDotCountMode.OFF,
     highlightedDotAxisIsRow: Boolean = true,
@@ -1742,35 +1784,134 @@ private fun DrawScope.drawKolamStageContent(
         }
     }
 
+    fun DrawScope.drawStyledFreehandRibbon(
+        screenPoints: List<Offset>,
+        color: Color,
+        widthPx: Float,
+        style: MarkerBrushStyle,
+        opacity: Float,
+        isClosed: Boolean,
+        seedHash: Int
+    ) {
+        if (screenPoints.size < 2 || opacity <= 0.01f) return
+        val options = PerfectFreehandEngine.optionsForStyle(
+            style = style,
+            widthPx = widthPx,
+            isClosed = isClosed
+        )
+        val ribbonPath = PerfectFreehandEngine.buildRibbonPath(screenPoints, options)
+        if (ribbonPath != null) {
+            if (!isDarkTheme && color.luminance() > 0.90f) {
+                drawPath(
+                    path = ribbonPath,
+                    color = Color(0xFF64748B).copy(alpha = 0.34f * opacity),
+                    style = Stroke(width = 2.dp.toPx(), join = StrokeJoin.Round)
+                )
+            }
+            when (style) {
+                MarkerBrushStyle.HIGHLIGHTER -> {
+                    // Translucent luminous ribbon with soft outer aura
+                    drawPath(
+                        path = ribbonPath,
+                        color = color.copy(alpha = (0.20f * opacity).coerceIn(0f, 1f)),
+                        style = Stroke(width = widthPx * 0.48f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    drawPath(
+                        path = ribbonPath,
+                        color = color.copy(alpha = opacity.coerceIn(0.15f, 0.78f))
+                    )
+                }
+                MarkerBrushStyle.CHALK -> {
+                    // Soft organic rice-chalk core + subtle inner highlight + micro-grains
+                    drawPath(
+                        path = ribbonPath,
+                        color = color.copy(alpha = (0.90f * opacity).coerceIn(0f, 1f))
+                    )
+                    val grains = PerfectFreehandEngine.buildChalkGrains(
+                        screenPoints = screenPoints,
+                        widthPx = widthPx,
+                        seedHash = seedHash
+                    )
+                    for (g in grains) {
+                        drawCircle(
+                            color = color.copy(alpha = (g.alpha * opacity).coerceIn(0f, 1f)),
+                            radius = g.radiusPx,
+                            center = Offset(g.x, g.y)
+                        )
+                    }
+                }
+                MarkerBrushStyle.CALLIGRAPHY -> {
+                    // Crisp broad-edge chisel ink with high-contrast thin/thick turns
+                    drawPath(
+                        path = ribbonPath,
+                        color = color.copy(alpha = opacity.coerceIn(0f, 1f))
+                    )
+                }
+                MarkerBrushStyle.INK -> {
+                    // Variable-width velocity-tapered ink with soft optional chalk glow
+                    if (useGlow && opacity > 0.35f) {
+                        drawPath(
+                            path = ribbonPath,
+                            color = color.copy(alpha = 0.14f * opacity),
+                            style = Stroke(width = widthPx * 0.75f, join = StrokeJoin.Round)
+                        )
+                    }
+                    drawPath(
+                        path = ribbonPath,
+                        color = color.copy(alpha = opacity.coerceIn(0f, 1f))
+                    )
+                }
+            }
+        } else {
+            val fallbackPath = Path().apply {
+                moveTo(screenPoints[0].x, screenPoints[0].y)
+                for (i in 1 until screenPoints.size) {
+                    lineTo(screenPoints[i].x, screenPoints[i].y)
+                }
+            }
+            drawPath(
+                path = fallbackPath,
+                color = color.copy(alpha = opacity.coerceIn(0f, 1f)),
+                style = Stroke(width = widthPx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+    }
+
     fun DrawScope.renderMarkerPairs(
         pairs: List<Pair<SampledMarkerStroke, Float>>,
         alphaScale: Float
     ) {
-        for ((marker, frac) in pairs) {
+        for ((idx, pair) in pairs.withIndex()) {
+            val (marker, frac) = pair
             if (frac <= 0.001f || marker.sampledPoints.size < 2) continue
-            val path = PrastaramEngine.buildOpenMarkerComposePath(
-                sampled = marker,
-                fraction = frac,
-                gridCenterX = gridCenterX,
-                gridCenterY = gridCenterY,
-                scalePx = effectiveScale,
-                centerX = stageCenterX,
-                centerY = stageCenterY,
-                rotationDeg = design.rotationDegrees
-            )
+            val pts = marker.sampledPoints
+            val targetLen = marker.arcLength * frac.coerceIn(0f, 1f)
+            val screenPts = ArrayList<Offset>(pts.size)
+            screenPts.add(toScreen(pts[0].x, pts[0].y))
+            for (i in 1 until pts.size) {
+                val segEnd = marker.cumulativeLengths.getOrElse(i) { marker.arcLength }
+                val segStart = marker.cumulativeLengths.getOrElse(i - 1) { 0f }
+                if (segEnd <= targetLen || frac >= 0.999f) {
+                    screenPts.add(toScreen(pts[i].x, pts[i].y))
+                } else {
+                    val segLen = (segEnd - segStart).coerceAtLeast(1e-4f)
+                    val localT = ((targetLen - segStart) / segLen).coerceIn(0f, 1f)
+                    val ix = pts[i - 1].x + (pts[i].x - pts[i - 1].x) * localT
+                    val iy = pts[i - 1].y + (pts[i].y - pts[i - 1].y) * localT
+                    screenPts.add(toScreen(ix, iy))
+                    break
+                }
+            }
             val markerColor = parseHexColor(marker.colorHex)
             val markerWidthPx = (marker.widthDp * density * scaleNorm).coerceIn(3f * density, 28f * density)
-            if (!isDarkTheme && markerColor.luminance() > 0.90f) {
-                drawPath(
-                    path = path,
-                    color = Color(0xFF64748B).copy(alpha = 0.40f * alphaScale),
-                    style = Stroke(width = markerWidthPx + 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-            }
-            drawPath(
-                path = path,
-                color = markerColor.copy(alpha = alphaScale),
-                style = Stroke(width = markerWidthPx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            drawStyledFreehandRibbon(
+                screenPoints = screenPts,
+                color = markerColor,
+                widthPx = markerWidthPx,
+                style = marker.brushStyle,
+                opacity = (marker.opacity * alphaScale).coerceIn(0f, 1f),
+                isClosed = marker.isClosed && frac >= 0.995f,
+                seedHash = marker.colorHex.hashCode() xor (idx * 7919) xor pts.size
             )
         }
     }
@@ -2080,26 +2221,200 @@ private fun DrawScope.drawKolamStageContent(
             drawCircle(color = accentPrimary, radius = 2.2.dp.toPx(), center = knobCenter)
         }
     } else {
+        // 5b. Learn Mode Ghost Blueprint of upcoming strokes so learners anticipate the next curve
+        if (isLearnMode && ghostGuideEnabled && playbackProgress < 0.996f) {
+            renderLoopPairs(pairs = geometry.loops.map { it to 1f }, alphaScale = if (isDarkTheme) 0.14f else 0.16f)
+            renderMarkerPairs(pairs = geometry.markerStrokeMetrics.map { it to 1f }, alphaScale = if (isDarkTheme) 0.16f else 0.18f)
+        }
+
         val loopsToRender = if (isLearnMode) {
             KolamPdfExporter.computeLoopsAtProgress(geometry, playbackProgress)
         } else {
             geometry.loops.map { it to 1f }
         }
-        renderLoopPairs(pairs = loopsToRender, alphaScale = 1f)
+
+        // Adaptive high-contrast spotlight: guarantees clear contrast even on pure-white, dark, or warm Kolam designs
+        val safeTotalSteps = totalStepParts.coerceAtLeast(1)
+        val showActiveSegmentSpotlight = isLearnMode &&
+            highlightActiveStep &&
+            safeTotalSteps > 1 &&
+            playbackProgress in 0.004f..0.996f
+
+        fun spotlightPaletteFor(baseColor: Color): Pair<Color, Color> {
+            val lum = baseColor.luminance()
+            val isNeutralLightOrWhite = lum > 0.72f && abs(baseColor.red - baseColor.blue) < 0.18f
+            val isWarmHue = baseColor.red > baseColor.blue + 0.22f
+            return when {
+                // Pure white / bright rice-chalk design -> vivid golden-amber spotlight on dark, bold saffron-coral on light
+                isNeutralLightOrWhite -> if (isDarkTheme) {
+                    Color(0xFFFF9F1C) to Color(0xFFFFD166)
+                } else {
+                    Color(0xFFEA580C) to Color(0xFFF97316)
+                }
+                // Warm amber/gold/red design -> electric cyan/turquoise spotlight so it never blends with warm strokes
+                isWarmHue -> if (isDarkTheme) {
+                    Color(0xFF06B6D4) to Color(0xFF67E8F9)
+                } else {
+                    Color(0xFF0284C7) to Color(0xFF0EA5E9)
+                }
+                // Cool blue/teal/purple/dark design -> luminous warm amber-gold spotlight
+                else -> if (isDarkTheme) {
+                    Color(0xFFFF9F1C) to Color(0xFFFFD166)
+                } else {
+                    Color(0xFFD97706) to Color(0xFFF59E0B)
+                }
+            }
+        }
 
         val markersToRender = if (isLearnMode) {
             KolamPdfExporter.computeMarkerStrokesAtProgress(geometry, playbackProgress)
         } else {
             geometry.markerStrokeMetrics.map { it to 1f }
         }
-        renderMarkerPairs(pairs = markersToRender, alphaScale = 1f)
+
+        if (showActiveSegmentSpotlight) {
+            val activeStepNumber = kotlin.math.ceil((playbackProgress * safeTotalSteps).toDouble()).toInt().coerceIn(1, safeTotalSteps)
+            val prevBoundary = ((activeStepNumber - 1).toFloat() / safeTotalSteps.toFloat()).coerceIn(0f, 1f)
+
+            // Dim previously completed steps cleanly so the active step unmistakably stands out
+            renderLoopPairs(pairs = loopsToRender, alphaScale = if (isDarkTheme) 0.36f else 0.40f)
+            renderMarkerPairs(pairs = markersToRender, alphaScale = if (isDarkTheme) 0.36f else 0.40f)
+
+            val prevLoops = KolamPdfExporter.computeLoopsAtProgress(geometry, prevBoundary)
+            val prevFracByLoop = prevLoops.associate { it.first to it.second }
+            for ((loop, endFrac) in loopsToRender) {
+                val startFrac = (prevFracByLoop[loop] ?: 0f).coerceIn(0f, endFrac)
+                if (endFrac - startFrac <= 0.002f) continue
+                val pts = loop.sampledPoints
+                if (pts.size < 2) continue
+                val startLen = loop.arcLength * startFrac
+                val endLen = loop.arcLength * endFrac
+                val activePath = Path()
+                var started = false
+                var stepStartScreen: Offset? = null
+                for (i in 1 until pts.size) {
+                    val s0 = loop.cumulativeLengths.getOrElse(i - 1) { 0f }
+                    val s1 = loop.cumulativeLengths.getOrElse(i) { loop.arcLength }
+                    if (s1 < startLen) continue
+                    if (s0 > endLen) break
+                    val segLen = (s1 - s0).coerceAtLeast(1e-4f)
+                    val t0 = ((startLen - s0) / segLen).coerceIn(0f, 1f)
+                    val t1 = ((endLen - s0) / segLen).coerceIn(0f, 1f)
+                    val p0 = toScreen(
+                        pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t0,
+                        pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t0
+                    )
+                    val p1 = toScreen(
+                        pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t1,
+                        pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t1
+                    )
+                    if (!started) {
+                        activePath.moveTo(p0.x, p0.y)
+                        stepStartScreen = p0
+                        started = true
+                    }
+                    activePath.lineTo(p1.x, p1.y)
+                }
+                if (started) {
+                    val baseColor = loopColorForIndex(loop.colorIndex)
+                    val (haloColor, coreColor) = spotlightPaletteFor(baseColor)
+                    // 1. Vivid contrast outer glow
+                    drawPath(
+                        path = activePath,
+                        color = haloColor.copy(alpha = if (isDarkTheme) 0.40f else 0.28f),
+                        style = Stroke(width = strokePx * 2.85f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    // 2. Crisp high-contrast spotlight ribbon
+                    drawPath(
+                        path = activePath,
+                        color = coreColor,
+                        style = Stroke(width = strokePx * 1.30f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    // 3. Subtle inner sheen for clarity on dark surfaces
+                    if (isDarkTheme) {
+                        drawPath(
+                            path = activePath,
+                            color = Color.White.copy(alpha = 0.42f),
+                            style = Stroke(width = strokePx * 0.45f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                    }
+                    // Start-of-step anchor ring so the learner immediately sees where this step begins
+                    stepStartScreen?.let { startPt ->
+                        drawCircle(
+                            color = haloColor.copy(alpha = 0.35f),
+                            radius = strokePx * 1.8f,
+                            center = startPt
+                        )
+                        drawCircle(
+                            color = coreColor,
+                            radius = strokePx * 0.85f,
+                            center = startPt
+                        )
+                    }
+                }
+            }
+
+            // Also spotlight active step segment on freehand marker strokes
+            val prevMarkers = KolamPdfExporter.computeMarkerStrokesAtProgress(geometry, prevBoundary)
+            val prevFracByMarker = prevMarkers.associate { it.first to it.second }
+            for ((marker, endFrac) in markersToRender) {
+                val startFrac = (prevFracByMarker[marker] ?: 0f).coerceIn(0f, endFrac)
+                if (endFrac - startFrac <= 0.002f) continue
+                val pts = marker.sampledPoints
+                if (pts.size < 2) continue
+                val startLen = marker.arcLength * startFrac
+                val endLen = marker.arcLength * endFrac
+                val activeMarkerPath = Path()
+                var started = false
+                for (i in 1 until pts.size) {
+                    val s0 = marker.cumulativeLengths.getOrElse(i - 1) { 0f }
+                    val s1 = marker.cumulativeLengths.getOrElse(i) { marker.arcLength }
+                    if (s1 < startLen) continue
+                    if (s0 > endLen) break
+                    val segLen = (s1 - s0).coerceAtLeast(1e-4f)
+                    val t0 = ((startLen - s0) / segLen).coerceIn(0f, 1f)
+                    val t1 = ((endLen - s0) / segLen).coerceIn(0f, 1f)
+                    val p0 = toScreen(
+                        pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t0,
+                        pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t0
+                    )
+                    val p1 = toScreen(
+                        pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t1,
+                        pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t1
+                    )
+                    if (!started) {
+                        activeMarkerPath.moveTo(p0.x, p0.y)
+                        started = true
+                    }
+                    activeMarkerPath.lineTo(p1.x, p1.y)
+                }
+                if (started) {
+                    val mColor = parseHexColor(marker.colorHex)
+                    val (haloColor, coreColor) = spotlightPaletteFor(mColor)
+                    val mWidth = (marker.widthDp * density * scaleNorm).coerceIn(3f * density, 26f * density)
+                    drawPath(
+                        path = activeMarkerPath,
+                        color = haloColor.copy(alpha = 0.34f),
+                        style = Stroke(width = mWidth * 1.65f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    drawPath(
+                        path = activeMarkerPath,
+                        color = coreColor.copy(alpha = 0.94f),
+                        style = Stroke(width = mWidth * 0.92f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
+            }
+        } else {
+            renderLoopPairs(pairs = loopsToRender, alphaScale = 1f)
+            renderMarkerPairs(pairs = markersToRender, alphaScale = 1f)
+        }
 
         if (isLearnMode && playbackProgress in 0.004f..0.996f) {
             drawLiveChalkTip(BoxPlayEngine.computeGlobalLeadingTip(geometry, playbackProgress))
         }
     }
 
-    // 6a. Live In-Progress Freehand Marker Pen Stroke (with optional Mirror Symmetry) + Origin Snap Ring + Eraser Reticle
+    // 6a. Live In-Progress Freehand Marker Pen Stroke (PerfectFreehandEngine Variable-Width Ribbon + Mirror Symmetry)
     if (!isLearnMode && liveMarkerPoints.size >= 2) {
         val isClosedLive = liveMarkerSnapClosed && liveMarkerPoints.size >= 4
         val smoothedLive = PrastaramEngine.refineMarkerStrokePoints(
@@ -2122,47 +2437,22 @@ private fun DrawScope.drawKolamStageContent(
 
             liveBranches.forEachIndexed { branchIdx, branchPoints ->
                 if (branchPoints.size < 2) return@forEachIndexed
-                val branchPath = Path()
-                if (isClosedLive && branchPoints.size >= 3) {
-                    val m = branchPoints.size
-                    val startMid = toScreen(
-                        (branchPoints[m - 1].x + branchPoints[0].x) * 0.5f,
-                        (branchPoints[m - 1].y + branchPoints[0].y) * 0.5f
-                    )
-                    branchPath.moveTo(startMid.x, startMid.y)
-                    for (i in 0 until m) {
-                        val curr = branchPoints[i]
-                        val next = branchPoints[(i + 1) % m]
-                        val cPt = toScreen(curr.x, curr.y)
-                        val mPt = toScreen((curr.x + next.x) * 0.5f, (curr.y + next.y) * 0.5f)
-                        branchPath.quadraticTo(cPt.x, cPt.y, mPt.x, mPt.y)
-                    }
-                    branchPath.close()
-                } else {
-                    val p0 = toScreen(branchPoints[0].x, branchPoints[0].y)
-                    branchPath.moveTo(p0.x, p0.y)
-                    for (i in 1 until branchPoints.size - 1) {
-                        val curr = branchPoints[i]
-                        val next = branchPoints[i + 1]
-                        val cPt = toScreen(curr.x, curr.y)
-                        val mPt = toScreen((curr.x + next.x) * 0.5f, (curr.y + next.y) * 0.5f)
-                        branchPath.quadraticTo(cPt.x, cPt.y, mPt.x, mPt.y)
-                    }
-                    val lastPt = toScreen(branchPoints.last().x, branchPoints.last().y)
-                    branchPath.lineTo(lastPt.x, lastPt.y)
+                val branchScreenPts = ArrayList<Offset>(branchPoints.size + 1)
+                for (bp in branchPoints) {
+                    branchScreenPts.add(toScreen(bp.x, bp.y))
                 }
-                val branchAlpha = if (branchIdx == 0) 1f else 0.78f
-                if (!isDarkTheme && liveColor.luminance() > 0.90f) {
-                    drawPath(
-                        path = branchPath,
-                        color = Color(0xFF64748B).copy(alpha = 0.40f * branchAlpha),
-                        style = Stroke(width = liveWidthPx + 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
+                if (isClosedLive && branchScreenPts.size >= 3) {
+                    branchScreenPts.add(branchScreenPts.first())
                 }
-                drawPath(
-                    path = branchPath,
-                    color = liveColor.copy(alpha = branchAlpha),
-                    style = Stroke(width = liveWidthPx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val branchAlpha = (if (branchIdx == 0) 1f else 0.78f) * liveMarkerOpacity
+                drawStyledFreehandRibbon(
+                    screenPoints = branchScreenPts,
+                    color = liveColor,
+                    widthPx = liveWidthPx,
+                    style = liveMarkerBrushStyle,
+                    opacity = branchAlpha,
+                    isClosed = isClosedLive,
+                    seedHash = liveMarkerColorHex.hashCode() xor (branchIdx * 313)
                 )
             }
 
@@ -2376,8 +2666,11 @@ private fun DrawScope.drawKolamStageContent(
                     )
                 }
 
-                val numRadius = (effectiveScale * 0.22f).coerceIn(8.5.dp.toPx(), 13.5.dp.toPx())
-                badgeTextPaint.textSize = (numRadius * 1.15f).coerceIn(8.5.sp.toPx(), 13.sp.toPx())
+                val safeFontBoost = fontScale.coerceIn(0.85f, 1.3f)
+                val numRadius = (effectiveScale * 0.22f * safeFontBoost.coerceAtMost(1.15f)).coerceIn(8.5.dp.toPx(), 15.dp.toPx())
+                val minNumTextPx = min(8.5.sp.toPx(), numRadius * 1.25f)
+                val maxNumTextPx = max(minNumTextPx, min(13.sp.toPx(), numRadius * 1.35f))
+                badgeTextPaint.textSize = (numRadius * 1.15f).coerceIn(minNumTextPx, maxNumTextPx)
                 badgeTextPaint.color = pillTextOnFilled.toArgb()
                 val textOffsetY = -(badgeTextPaint.descent() + badgeTextPaint.ascent()) * 0.5f
 
@@ -2410,8 +2703,11 @@ private fun DrawScope.drawKolamStageContent(
         }
 
         // Helper to draw a crisp compact count pill with optional leader line
-        val pillH = (effectiveScale * 0.44f).coerceIn(14.dp.toPx(), 23.dp.toPx())
-        val fontSizePx = (pillH * 0.58f).coerceIn(8.5.sp.toPx(), 13.sp.toPx())
+        val pillFontBoost = fontScale.coerceIn(0.85f, 1.25f)
+        val pillH = (effectiveScale * 0.44f * pillFontBoost).coerceIn(14.dp.toPx(), 26.dp.toPx())
+        val minBadgeFontPx = min(8.5.sp.toPx(), pillH * 0.68f)
+        val maxBadgeFontPx = max(minBadgeFontPx, min(13.sp.toPx(), pillH * 0.74f))
+        val fontSizePx = (pillH * 0.58f).coerceIn(minBadgeFontPx, maxBadgeFontPx)
         badgeTextPaint.textSize = fontSizePx
         val pillTextOffsetY = -(badgeTextPaint.descent() + badgeTextPaint.ascent()) * 0.5f
 

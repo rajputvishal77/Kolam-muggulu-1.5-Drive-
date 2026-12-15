@@ -24,11 +24,12 @@ enum class AppThemeMode(val label: String, val shortLabel: String = label) {
 
     companion object {
         fun fromStorageKey(key: String?): AppThemeMode = when (key?.uppercase()) {
+            "SYSTEM" -> SYSTEM
             "LIGHT" -> LIGHT
             "DARK" -> DARK
             "DUSK" -> DUSK
             "OLED" -> OLED
-            else -> SYSTEM
+            else -> DARK
         }
     }
 }
@@ -44,6 +45,13 @@ enum class AppThemePalette(
     val previewSecondary: Color,
     val previewTertiary: Color
 ) {
+    KOLAM_STUDIO(
+        label = "Kolam Studio",
+        subtitle = "Warm charcoal, amber & emerald",
+        previewPrimary = Color(0xFFE8A062),
+        previewSecondary = Color(0xFF5A3620),
+        previewTertiary = Color(0xFF22C55E)
+    ),
     ORION_INDIGO(
         label = "Orion Indigo",
         subtitle = "Expressive electric indigo & lime",
@@ -96,27 +104,97 @@ enum class AppThemePalette(
 
     companion object {
         fun fromStorageKey(key: String?): AppThemePalette =
-            entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: ORION_INDIGO
+            entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: KOLAM_STUDIO
     }
 }
 
 @Immutable
 data class OrionSemanticColors(
-    val safe: Color = Color(0xFF10B981),
-    val caution: Color = Color(0xFFF59E0B)
+    val safe: Color = Color(0xFF22C55E),
+    val caution: Color = Color(0xFFF5C451)
 )
 
 val LocalOrionSemanticColors = staticCompositionLocalOf { OrionSemanticColors() }
 
-// Semantic status & studio accent colors
-val OrionSafe = Color(0xFF10B981)
-val OrionCaution = Color(0xFFF59E0B)
+// Semantic status & studio accent colors (Google Stitch Kolam Studio)
+val OrionSafe = Color(0xFF22C55E)
+val OrionCaution = Color(0xFFF5C451)
 val StatusSafe = OrionSafe
 val StatusCaution = OrionCaution
 val EmeraldAligned = OrionSafe
 val EmeraldAlignedDark = Color(0xFF047857)
-val RoseAccent = Color(0xFF4C4ECD)
-val StageCharcoal = Color(0xFF0E0E12)
+val RoseAccent = Color(0xFFE8A062)
+val StageCharcoal = Color(0xFF141214)
+
+// Kolam Studio (Google Stitch) Light Color Scheme — Warm Sand Courtyard
+val KolamStudioLightColorScheme = lightColorScheme(
+    primary = Color(0xFF9E551C),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFFFDCC2),
+    onPrimaryContainer = Color(0xFF3D1D00),
+    secondary = Color(0xFF755846),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFFFDCC2),
+    onSecondaryContainer = Color(0xFF2B170A),
+    tertiary = Color(0xFF15803D),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFDCFCE7),
+    onTertiaryContainer = Color(0xFF052E16),
+    background = Color(0xFFFFF8F5),
+    onBackground = Color(0xFF221A16),
+    surface = Color(0xFFFFF8F5),
+    onSurface = Color(0xFF221A16),
+    surfaceVariant = Color(0xFFF3DFD3),
+    onSurfaceVariant = Color(0xFF52443C),
+    surfaceDim = Color(0xFFE7D7CE),
+    surfaceBright = Color(0xFFFFF8F5),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFCF1EB),
+    surfaceContainer = Color(0xFFF7EAE3),
+    surfaceContainerHigh = Color(0xFFF1E4DC),
+    surfaceContainerHighest = Color(0xFFECDDD5),
+    outline = Color(0xFF84746B),
+    outlineVariant = Color(0xFFD7C3B8),
+    error = Color(0xFFBA1A1A),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFF410002)
+)
+
+// Kolam Studio (Google Stitch) Dark Color Scheme — Warm Studio Charcoal, Amber & Emerald
+val KolamStudioDarkColorScheme = darkColorScheme(
+    primary = Color(0xFFE8A062),
+    onPrimary = Color(0xFF3D1D00),
+    primaryContainer = Color(0xFF5A3620),
+    onPrimaryContainer = Color(0xFFFFDCC2),
+    secondary = Color(0xFFD7A98C),
+    onSecondary = Color(0xFF3B2212),
+    secondaryContainer = Color(0xFF5A3620),
+    onSecondaryContainer = Color(0xFFFFDCC2),
+    tertiary = Color(0xFF22C55E),
+    onTertiary = Color(0xFF002E10),
+    tertiaryContainer = Color(0xFF0F3D20),
+    onTertiaryContainer = Color(0xFF86EFAC),
+    background = Color(0xFF141214),
+    onBackground = Color(0xFFF2ECEE),
+    surface = Color(0xFF141214),
+    onSurface = Color(0xFFF2ECEE),
+    surfaceVariant = Color(0xFF302B2F),
+    onSurfaceVariant = Color(0xFFC7BDBF),
+    surfaceDim = Color(0xFF0F0D0F),
+    surfaceBright = Color(0xFF3B3539),
+    surfaceContainerLowest = Color(0xFF0F0D0F),
+    surfaceContainerLow = Color(0xFF1E1B1E),
+    surfaceContainer = Color(0xFF262225),
+    surfaceContainerHigh = Color(0xFF302B2F),
+    surfaceContainerHighest = Color(0xFF3B3539),
+    outline = Color(0xFF8E8386),
+    outlineVariant = Color(0xFF3A3337),
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6)
+)
 
 // Orion Material 3 Expressive Light Color Scheme (Default Orion Indigo)
 val OrionLightColorScheme = lightColorScheme(
@@ -226,6 +304,14 @@ fun buildPaletteColorScheme(
     palette: AppThemePalette,
     effectiveMode: AppThemeMode
 ): ColorScheme {
+    if (palette == AppThemePalette.KOLAM_STUDIO) {
+        return when (effectiveMode) {
+            AppThemeMode.LIGHT -> KolamStudioLightColorScheme
+            AppThemeMode.DARK, AppThemeMode.SYSTEM -> KolamStudioDarkColorScheme
+            AppThemeMode.DUSK -> applyDuskRamp(KolamStudioDarkColorScheme)
+            AppThemeMode.OLED -> applyOledRamp(KolamStudioDarkColorScheme)
+        }
+    }
     if (palette == AppThemePalette.ORION_INDIGO) {
         return when (effectiveMode) {
             AppThemeMode.LIGHT -> OrionLightColorScheme
@@ -236,6 +322,7 @@ fun buildPaletteColorScheme(
     }
 
     val lightScheme = when (palette) {
+        AppThemePalette.KOLAM_STUDIO -> KolamStudioLightColorScheme
         AppThemePalette.ORION_INDIGO -> OrionLightColorScheme
         AppThemePalette.TEMPLE_TERRACOTTA -> lightColorScheme(
             primary = Color(0xFFB34124),
@@ -440,6 +527,7 @@ fun buildPaletteColorScheme(
     if (effectiveMode == AppThemeMode.LIGHT) return lightScheme
 
     val darkBase = when (palette) {
+        AppThemePalette.KOLAM_STUDIO -> KolamStudioDarkColorScheme
         AppThemePalette.ORION_INDIGO -> OrionDarkColorScheme
         AppThemePalette.TEMPLE_TERRACOTTA -> darkColorScheme(
             primary = Color(0xFFFFB59D),
@@ -667,8 +755,8 @@ fun applyOledRamp(base: ColorScheme): ColorScheme = base.copy(
 )
 
 // Backwards-compatible aliases
-val KolamLightColorScheme = OrionLightColorScheme
-val KolamDarkColorScheme = OrionDarkColorScheme
+val KolamLightColorScheme = KolamStudioLightColorScheme
+val KolamDarkColorScheme = KolamStudioDarkColorScheme
 
 fun parseHexColor(hex: String, fallback: Color = Color(0xFFF8FAFC)): Color {
     val clean = hex.trim().removePrefix("#")

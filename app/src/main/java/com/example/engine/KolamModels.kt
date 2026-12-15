@@ -348,15 +348,31 @@ enum class DrawCanvasTool(val label: String) {
     PAN("Pan")
 }
 
+enum class MarkerBrushStyle(val label: String, val shortLabel: String) {
+    INK("Tapered Ink", "Ink"),
+    CHALK("Rice Chalk", "Chalk"),
+    CALLIGRAPHY("Calligraphy", "Nib"),
+    HIGHLIGHTER("Glow Ribbon", "Glow");
+
+    companion object {
+        fun fromName(name: String?): MarkerBrushStyle =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: INK
+    }
+}
+
 enum class MarkerTipPreset(
     val label: String,
     val shortLabel: String,
     val widthDp: Float,
-    val description: String
+    val description: String,
+    val brushStyle: MarkerBrushStyle = MarkerBrushStyle.INK,
+    val defaultOpacity: Float = 1f
 ) {
-    FINE("Fine Pen", "Fine", 6f, "Crisp 6dp detail line"),
-    CHALK("Chalk Marker", "Chalk", 12f, "Balanced 12dp rice-flour stroke"),
-    BOLD("Bold Brush", "Bold", 18f, "Expressive 18dp festive brush");
+    FINE("Fine Ink", "Ink", 6f, "Velocity-tapered 6dp detail pen", MarkerBrushStyle.INK, 1f),
+    CHALK("Rice Chalk", "Chalk", 12f, "Textured 12dp rice-flour stroke", MarkerBrushStyle.CHALK, 0.96f),
+    CALLIGRAPHY("Calligraphy", "Nib", 14f, "Angled chisel-nib ribbon pen", MarkerBrushStyle.CALLIGRAPHY, 1f),
+    HIGHLIGHTER("Glow Ribbon", "Glow", 16f, "Translucent luminous accent stroke", MarkerBrushStyle.HIGHLIGHTER, 0.56f),
+    BOLD("Bold Brush", "Bold", 18f, "Expressive 18dp tapered brush", MarkerBrushStyle.INK, 1f);
 
     companion object {
         fun nearestForWidth(widthDp: Float): MarkerTipPreset =
@@ -368,7 +384,9 @@ data class FreehandMarkerStroke(
     val points: List<GridPoint>,
     val colorHex: String = "#FDE047",
     val widthDp: Float = 11f,
-    val isClosed: Boolean = false
+    val isClosed: Boolean = false,
+    val brushStyle: MarkerBrushStyle = MarkerBrushStyle.INK,
+    val opacity: Float = 1f
 )
 
 data class SampledMarkerStroke(
@@ -377,7 +395,9 @@ data class SampledMarkerStroke(
     val arcLength: Float,
     val colorHex: String,
     val widthDp: Float,
-    val isClosed: Boolean = false
+    val isClosed: Boolean = false,
+    val brushStyle: MarkerBrushStyle = MarkerBrushStyle.INK,
+    val opacity: Float = 1f
 )
 
 data class KolamGeometry(

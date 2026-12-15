@@ -48,6 +48,7 @@ import com.example.engine.KolamColorMode
 import com.example.engine.KolamDesign
 import com.example.engine.KolamGeometry
 import com.example.engine.LoopHandleKey
+import com.example.engine.MarkerBrushStyle
 import com.example.engine.MarkerTipPreset
 import com.example.engine.PrastaramEngine
 import com.example.engine.PresetKolamLibrary
@@ -144,6 +145,8 @@ data class LearnPlaybackState(
     val boxPreset: BoxPreset = BoxPreset.FREE,
     val boxLocked: Boolean = false,
     val hideUi: Boolean = false,
+    val ghostGuideEnabled: Boolean = true,
+    val highlightActiveStep: Boolean = true,
     val dotCountMode: LearnDotCountMode = LearnDotCountMode.OFF,
     val highlightedDotAxisIsRow: Boolean = true,
     val highlightedDotLineKey: Int? = null
@@ -176,6 +179,9 @@ data class DrawUiState(
     val markerColorHex: String = "#FDE047",
     val markerWidthDp: Float = MarkerTipPreset.CHALK.widthDp,
     val markerPreset: MarkerTipPreset = MarkerTipPreset.CHALK,
+    val markerBrushStyle: MarkerBrushStyle = MarkerBrushStyle.CHALK,
+    val markerOpacity: Float = 0.96f,
+    val markerStabilizerEnabled: Boolean = true,
     val markerEraserActive: Boolean = false,
     val smartLoopCloseEnabled: Boolean = true,
     val markerMirrorEnabled: Boolean = false,
@@ -2403,8 +2409,7 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
         val clamped = widthDp.coerceIn(4f, 22f)
         _drawState.update {
             it.copy(
-                markerWidthDp = clamped,
-                markerPreset = MarkerTipPreset.nearestForWidth(clamped)
+                markerWidthDp = clamped
             )
         }
     }
@@ -2415,9 +2420,35 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 markerPreset = preset,
                 markerWidthDp = preset.widthDp,
+                markerBrushStyle = preset.brushStyle,
+                markerOpacity = preset.defaultOpacity,
                 markerEraserActive = false
             )
         }
+    }
+
+    fun setMarkerBrushStyle(style: MarkerBrushStyle) {
+        hapticTick()
+        val matchingPreset = MarkerTipPreset.entries.firstOrNull { it.brushStyle == style }
+        _drawState.update {
+            it.copy(
+                markerBrushStyle = style,
+                markerPreset = matchingPreset ?: it.markerPreset,
+                markerOpacity = if (style == MarkerBrushStyle.HIGHLIGHTER) 0.56f else if (it.markerBrushStyle == MarkerBrushStyle.HIGHLIGHTER) 0.98f else it.markerOpacity,
+                markerEraserActive = false
+            )
+        }
+    }
+
+    fun setMarkerOpacity(opacity: Float) {
+        _drawState.update { it.copy(markerOpacity = opacity.coerceIn(0.25f, 1f)) }
+    }
+
+    fun toggleMarkerStabilizer() {
+        hapticTick()
+        val next = !_drawState.value.markerStabilizerEnabled
+        _drawState.update { it.copy(markerStabilizerEnabled = next) }
+        emitMessage(if (next) "1€ Ink Stabilizer On" else "Raw Touch Input")
     }
 
     fun setMarkerEraserActive(active: Boolean) {
@@ -2490,7 +2521,9 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
                 points = safeBranch,
                 colorHex = ds.markerColorHex,
                 widthDp = ds.markerWidthDp,
-                isClosed = closeLoop
+                isClosed = closeLoop,
+                brushStyle = ds.markerBrushStyle,
+                opacity = ds.markerOpacity
             )
             val sampled = PrastaramEngine.sampleOpenMarkerStroke(candidate, dots = cur.dots, loopRadius = cur.loopRadius)
             if (sampled.arcLength >= 0.08f) candidate else null
@@ -2886,6 +2919,60 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
         hapticClick()
         pausePlayback()
         _learnState.update { it.copy(progress = 0f) }
+    }
+
+    fun toggleGhostGuide() {
+        hapticTick()
+        _learnState.update { it.copy(ghostGuideEnabled = !it.ghostGuideEnabled) }
+    }
+
+    fun toggleHighlightActiveStep() {
+        hapticTick()
+        _learnState.update { it.copy(highlightActiveStep = !it.highlightActiveStep) }
+    }
+
+    /**
+     * Smoothly replays ONLY the active step segment from its starting boundary to its ending boundary,
+     * pausing cleanly at the end of the step so learners can repeat tricky curves effortlessly.
+     */
+    fun replayCurrentStep() {
+        if (_learnState.value.isHoldingFullPreview) return
+        hapticClick()
+        playbackJob?.cancel()
+        val total = totalStepParts().coerceAtLeast(1)
+        val curProgress = _learnState.value.progress
+        val targetStep = when {
+            curProgress <= 0.001f -> 1
+            else -> kotlin.math.ceil((curProgress * total).toDouble()).toInt().coerceIn(1, total)
+        }
+        val startProgress = ((targetStep - 1).toFloat() / total.toFloat()).coerceIn(0f, 1f)
+        val endProgress = (targetStep.toFloat() / total.toFloat()).coerceIn(startProgress + 0.01f, 1f)
+
+        _learnState.update { it.copy(progress = startProgress, isPlaying = true, resumeAfterFullPreview = false) }
+        playbackJob = viewModelScope.launch {
+            var lastTimeNs = System.nanoTime()
+            val span = (endProgress - startProgress).coerceAtLeast(0.01f)
+            while (_learnState.value.isPlaying) {
+                delay(16L)
+                val nowNs = System.nanoTime()
+                val dt = ((nowNs - lastTimeNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                lastTimeNs = nowNs
+
+                val ls = _learnState.value
+                if (ls.isHoldingFullPreview) {
+                    _learnState.update { it.copy(isPlaying = false) }
+                    break
+                }
+                val stepDurationSec = (1.15f / ls.speed.coerceAtLeast(0.4f)).coerceIn(0.45f, 3.2f)
+                val nextP = (ls.progress + (dt / stepDurationSec) * span).coerceAtMost(endProgress)
+                if (nextP >= endProgress - 0.0005f) {
+                    _learnState.update { it.copy(progress = endProgress, isPlaying = false) }
+                    break
+                } else {
+                    _learnState.update { it.copy(progress = nextP) }
+                }
+            }
+        }
     }
 
     fun cycleLearnSpeed() {
