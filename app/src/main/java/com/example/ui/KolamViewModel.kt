@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppSettings
@@ -12,6 +13,7 @@ import com.example.data.ArPhotoStore
 import com.example.data.Explore3dAreaStore
 import com.example.data.ExploreThumbnailCache
 import com.example.data.ExploreUploadStore
+import com.example.data.ExtractedKolamStore
 import com.example.data.HomeStartTab
 import com.example.data.KolamJsonCodec
 import com.example.data.KolamRepository
@@ -36,6 +38,10 @@ import com.example.engine.ExploreCategory
 import com.example.engine.ExploreKolamCatalog
 import com.example.engine.ExploreKolamEntry
 import com.example.engine.ExploreUploadSource
+import com.example.engine.ExtractKolamSessionState
+import com.example.engine.ExtractedGridInfo
+import com.example.engine.ExtractedKolamCategory
+import com.example.engine.ExtractionRunState
 import com.example.engine.FloorAlignmentMode
 import com.example.engine.FloorScaleUnit
 import com.example.engine.FreehandMarkerStroke
@@ -47,11 +53,15 @@ import com.example.engine.GridPoint
 import com.example.engine.KolamColorMode
 import com.example.engine.KolamDesign
 import com.example.engine.KolamGeometry
+import com.example.engine.KolamLineExtractor
+import com.example.engine.KolamLineVectorizer
+import com.example.engine.KolamPhotoAiAnalyzer
 import com.example.engine.LoopHandleKey
 import com.example.engine.MarkerBrushStyle
 import com.example.engine.MarkerTipPreset
 import com.example.engine.PrastaramEngine
 import com.example.engine.PresetKolamLibrary
+import com.example.engine.SavedExtractedKolam
 import com.example.engine.SplatterColorSource
 import com.example.engine.SplatterStyleConfig
 import com.example.engine.StepDivisionMode
@@ -60,6 +70,7 @@ import com.example.engine.TraceGuideSegment
 import com.example.engine.TraceMasteryTier
 import com.example.engine.TracePracticeEngine
 import com.example.ui.util.KolamHaptics
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -87,6 +98,7 @@ enum class AppDestination(val route: String, val label: String) {
 
 enum class GalleryFilter(val label: String) {
     SAVED("Saved"),
+    EXTRACTED("Extracted"),
     FAVORITES("Favorites"),
     ALL("All")
 }
@@ -356,6 +368,7 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
         list.filter { d ->
             val matchesFilter = when (state.filter) {
                 GalleryFilter.SAVED -> !d.isPreloaded
+                GalleryFilter.EXTRACTED -> false
                 GalleryFilter.ALL -> true
                 GalleryFilter.FAVORITES -> d.isFavorite
             }
@@ -417,12 +430,43 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents = _snackbarEvents.asSharedFlow()
 
+    private val _extractedKolams = MutableStateFlow<List<SavedExtractedKolam>>(emptyList())
+    val extractedKolams: StateFlow<List<SavedExtractedKolam>> = _extractedKolams.asStateFlow()
+
+    val filteredExtractedKolams: StateFlow<List<SavedExtractedKolam>> = combine(
+        _extractedKolams,
+        _galleryState
+    ) { list, state ->
+        val q = state.searchQuery.trim()
+        if (q.isEmpty()) list
+        else list.filter { item ->
+            item.designName.contains(q, ignoreCase = true) ||
+                item.category.label.contains(q, ignoreCase = true) ||
+                item.symmetry.contains(q, ignoreCase = true) ||
+                item.estimatedGrid.badgeLabel.contains(q, ignoreCase = true) ||
+                item.tags.any { it.contains(q, ignoreCase = true) }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _extractSession = MutableStateFlow(ExtractKolamSessionState())
+    val extractSession: StateFlow<ExtractKolamSessionState> = _extractSession.asStateFlow()
+
+    private val _undoDeleteExtractedEvents = MutableSharedFlow<SavedExtractedKolam>(extraBufferCapacity = 4)
+    val undoDeleteExtractedEvents = _undoDeleteExtractedEvents.asSharedFlow()
+
+    private val photoAiAnalyzer by lazy { KolamPhotoAiAnalyzer() }
+    private var extractRecomputeJob: Job? = null
+    private var extractAiJob: Job? = null
+    private var extractRedrawJob: Job? = null
+    private val pendingExtractedDeletes = mutableMapOf<String, Job>()
+
     private val cloudSync = CloudSyncCoordinator(
         appContext = application.applicationContext,
         localRepository = repository,
         scope = viewModelScope,
         onEmitMessage = { msg -> emitMessage(msg) },
-        onExploreDataRestored = { refreshExploreUploadsFromDisk() }
+        onExploreDataRestored = { refreshExploreUploadsFromDisk() },
+        onExtractedDesignsRestored = { refreshExtractedKolamsFromDisk() }
     )
     val cloudSyncState: StateFlow<CloudSyncUiState> = cloudSync.uiState
 
@@ -944,6 +988,7 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
         if (initialStartupSettings.homeStartTab == HomeStartTab.EXPLORE) {
             loadExploreCatalogIfNeeded()
         }
+        refreshExtractedKolamsFromDisk()
         viewModelScope.launch(Dispatchers.IO) {
             val persistedSettings = repository.settings.first()
             SettingsPreferences.writeStartupSnapshot(getApplication(), persistedSettings)
@@ -4337,5 +4382,412 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setFloorAlignmentMode(mode: FloorAlignmentMode) {
         viewModelScope.launch { repository.updateSettings { it.copy(floorAlignmentMode = mode) } }
+    }
+
+    // --- Extract Kolam from Photo (Firebase AI Logic + Drive Backup Integrated) ---
+
+    fun refreshExtractedKolamsFromDisk() {
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                ExtractedKolamStore.loadAll(getApplication())
+            }
+            _extractedKolams.value = loaded
+        }
+    }
+
+    fun openExtractKolamSheet() {
+        hapticClick()
+        _extractSession.update { it.copy(isSheetOpen = true) }
+    }
+
+    fun closeExtractKolamSheet() {
+        extractAiJob?.cancel()
+        extractRedrawJob?.cancel()
+        extractRecomputeJob?.cancel()
+        _extractSession.value = ExtractKolamSessionState(isSheetOpen = false)
+    }
+
+    fun setExtractPhotoUri(uri: Uri) {
+        extractAiJob?.cancel()
+        extractRedrawJob?.cancel()
+        extractRecomputeJob?.cancel()
+        _extractSession.update {
+            it.copy(
+                isSheetOpen = true,
+                sourceUriString = uri.toString(),
+                originalBitmap = null,
+                extractedBitmap = null,
+                runState = ExtractionRunState.Idle,
+                isAiRedrawing = false,
+                aiRedrawError = null,
+                designName = "",
+                tags = emptyList(),
+                estimatedGrid = ExtractedGridInfo(),
+                symmetry = "freehand",
+                colorPalette = listOf("#F8FAFC"),
+                extractionNotes = ""
+            )
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.Default) {
+                val bmp = KolamLineExtractor.decodeOrientedBitmap(
+                    context = getApplication(),
+                    uri = uri,
+                    maxDimPx = KolamLineExtractor.MAX_PREVIEW_DIM
+                ) ?: return@withContext null
+                val autoInvert = KolamLineExtractor.shouldInvertForChalk(bmp)
+                val initialOverlay = KolamLineExtractor.extractLinePattern(
+                    source = bmp,
+                    threshold = 0.52f,
+                    contrast = 1.35f,
+                    invert = autoInvert,
+                    highContrastWhiteChalk = true,
+                    maxOutputDim = KolamLineExtractor.MAX_SAVED_OVERLAY_DIM
+                )
+                Triple(bmp, autoInvert, initialOverlay)
+            }
+            if (result == null) {
+                _extractSession.update {
+                    it.copy(runState = ExtractionRunState.Error("Could not read that photo. Please try a JPG, PNG, or WebP image."))
+                }
+                return@launch
+            }
+            val (bmp, autoInvert, initialOverlay) = result
+            _extractSession.update { cur ->
+                if (cur.sourceUriString != uri.toString()) cur
+                else cur.copy(
+                    originalBitmap = bmp,
+                    extractedBitmap = initialOverlay,
+                    invertForLightLines = autoInvert,
+                    threshold = 0.52f,
+                    contrast = 1.35f,
+                    highContrastWhiteChalk = true,
+                    runState = ExtractionRunState.Idle
+                )
+            }
+        }
+    }
+
+    fun runGeminiKolamExtraction() {
+        val snapshot = _extractSession.value
+        val orig = snapshot.originalBitmap ?: run {
+            emitMessage("Please choose or capture a Kolam photo first")
+            return
+        }
+        extractAiJob?.cancel()
+        extractAiJob = viewModelScope.launch {
+            _extractSession.update {
+                it.copy(
+                    runState = ExtractionRunState.Extracting("Analyzing Kolam geometry with Gemini…"),
+                    aiRedrawError = null
+                )
+            }
+            try {
+                val metadata = withContext(Dispatchers.IO) {
+                    photoAiAnalyzer.analyzePhoto(orig)
+                }
+                val recomputedOverlay = withContext(Dispatchers.Default) {
+                    val cur = _extractSession.value
+                    KolamLineExtractor.extractLinePattern(
+                        source = orig,
+                        threshold = cur.threshold,
+                        contrast = cur.contrast,
+                        invert = cur.invertForLightLines,
+                        highContrastWhiteChalk = cur.highContrastWhiteChalk,
+                        maxOutputDim = KolamLineExtractor.MAX_SAVED_OVERLAY_DIM
+                    )
+                }
+                _extractSession.update { cur ->
+                    cur.copy(
+                        extractedBitmap = cur.extractedBitmap ?: recomputedOverlay,
+                        runState = ExtractionRunState.Ready,
+                        designName = metadata.designName,
+                        category = metadata.category,
+                        tags = metadata.tags,
+                        estimatedGrid = metadata.estimatedGrid,
+                        symmetry = metadata.symmetry,
+                        colorPalette = metadata.colorPalette,
+                        extractionNotes = metadata.extractionNotes
+                    )
+                }
+                hapticDoubleClick()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("KolamViewModel", "Gemini Kolam extraction failed", e)
+                val friendly = e.message?.takeIf { it.isNotBlank() }
+                    ?: "Gemini could not analyze this photo. Please check your connection and retry."
+                _extractSession.update {
+                    it.copy(runState = ExtractionRunState.Error(friendly))
+                }
+            }
+        }
+    }
+
+    fun runAiCleanRedraw() {
+        val orig = _extractSession.value.originalBitmap ?: return
+        extractRedrawJob?.cancel()
+        extractRedrawJob = viewModelScope.launch {
+            _extractSession.update { it.copy(isAiRedrawing = true, aiRedrawError = null) }
+            try {
+                val cleaned = withContext(Dispatchers.IO) {
+                    photoAiAnalyzer.redrawCleanPattern(orig)
+                }
+                _extractSession.update {
+                    it.copy(
+                        extractedBitmap = cleaned,
+                        isAiRedrawing = false,
+                        highContrastWhiteChalk = true
+                    )
+                }
+                hapticDoubleClick()
+                emitMessage("AI recreated clean chalk lines")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("KolamViewModel", "AI clean redraw failed", e)
+                val msg = e.message?.takeIf { it.isNotBlank() }
+                    ?: "AI clean redraw is currently unavailable. You can adjust Threshold and Contrast below."
+                _extractSession.update {
+                    it.copy(isAiRedrawing = false, aiRedrawError = msg)
+                }
+            }
+        }
+    }
+
+    fun updateExtractThreshold(value: Float) {
+        val clamped = value.coerceIn(0f, 1f)
+        _extractSession.update { it.copy(threshold = clamped, aiRedrawError = null) }
+        scheduleRecomputeExtractedPreview()
+    }
+
+    fun updateExtractContrast(value: Float) {
+        val clamped = value.coerceIn(0.5f, 2.5f)
+        _extractSession.update { it.copy(contrast = clamped, aiRedrawError = null) }
+        scheduleRecomputeExtractedPreview()
+    }
+
+    fun toggleExtractInvert() {
+        _extractSession.update { it.copy(invertForLightLines = !it.invertForLightLines) }
+        scheduleRecomputeExtractedPreview()
+    }
+
+    fun toggleExtractHighContrastChalk() {
+        _extractSession.update { it.copy(highContrastWhiteChalk = !it.highContrastWhiteChalk) }
+        scheduleRecomputeExtractedPreview()
+    }
+
+    fun toggleExtractPreviewBg() {
+        _extractSession.update { it.copy(useDarkPreviewBg = !it.useDarkPreviewBg) }
+    }
+
+    private fun scheduleRecomputeExtractedPreview() {
+        extractRecomputeJob?.cancel()
+        extractRecomputeJob = viewModelScope.launch {
+            delay(55L)
+            val snap = _extractSession.value
+            val orig = snap.originalBitmap ?: return@launch
+            val updated = withContext(Dispatchers.Default) {
+                KolamLineExtractor.extractLinePattern(
+                    source = orig,
+                    threshold = snap.threshold,
+                    contrast = snap.contrast,
+                    invert = snap.invertForLightLines,
+                    highContrastWhiteChalk = snap.highContrastWhiteChalk,
+                    maxOutputDim = KolamLineExtractor.MAX_SAVED_OVERLAY_DIM
+                )
+            }
+            _extractSession.update { cur ->
+                if (cur.originalBitmap === orig) cur.copy(extractedBitmap = updated) else cur
+            }
+        }
+    }
+
+    fun updateExtractName(name: String) {
+        _extractSession.update { it.copy(designName = name.take(48)) }
+    }
+
+    fun updateExtractCategory(category: ExtractedKolamCategory) {
+        _extractSession.update { it.copy(category = category) }
+    }
+
+    fun addExtractTag(rawTag: String) {
+        val cleaned = rawTag.trim().lowercase().removePrefix("#").take(24)
+        if (cleaned.isEmpty()) return
+        _extractSession.update { cur ->
+            if (cleaned in cur.tags || cur.tags.size >= 8) cur
+            else cur.copy(tags = cur.tags + cleaned)
+        }
+    }
+
+    fun removeExtractTag(tag: String) {
+        _extractSession.update { cur -> cur.copy(tags = cur.tags.filterNot { it == tag }) }
+    }
+
+    fun saveExtractedKolam() {
+        val snap = _extractSession.value
+        val orig = snap.originalBitmap
+        val pattern = snap.extractedBitmap
+        if (orig == null || pattern == null || snap.isSaving) {
+            emitMessage("Extract a Kolam pattern before saving")
+            return
+        }
+        _extractSession.update { it.copy(isSaving = true) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                ExtractedKolamStore.saveNew(
+                    context = getApplication(),
+                    designName = snap.designName.ifBlank { "Extracted Kolam" },
+                    category = snap.category,
+                    tags = snap.tags,
+                    estimatedGrid = snap.estimatedGrid,
+                    symmetry = snap.symmetry,
+                    colorPalette = snap.colorPalette,
+                    extractionNotes = snap.extractionNotes,
+                    originalPhoto = orig,
+                    extractedPattern = pattern,
+                    invertedPattern = snap.invertForLightLines,
+                    thresholdLevel = snap.threshold,
+                    contrastLevel = snap.contrast
+                )
+            }
+            result.onSuccess { saved ->
+                hapticDoubleClick()
+                _extractedKolams.update { cur -> listOf(saved) + cur.filterNot { it.id == saved.id } }
+                cloudSync.onLocalBackupDataChanged()
+                closeExtractKolamSheet()
+                _galleryState.update { it.copy(filter = GalleryFilter.EXTRACTED, searchQuery = "") }
+                selectTab(AppDestination.GALLERY)
+                emitMessage("Saved \"${saved.designName}\" (included in Drive backup)")
+            }.onFailure { err ->
+                _extractSession.update { it.copy(isSaving = false) }
+                emitMessage(err.message ?: "Could not save extracted Kolam")
+            }
+        }
+    }
+
+    fun traceExtractedKolamOnGrid(item: SavedExtractedKolam) {
+        editExtractedKolamInDraw(item)
+    }
+
+    /**
+     * Converts an extracted Kolam overlay into ordered vector strokes aligned to the detected
+     * dot grid so it animates smoothly in Learn (Step-by-Step).
+     */
+    fun openExtractedKolamInStepByStep(item: SavedExtractedKolam) {
+        hapticDoubleClick()
+        viewModelScope.launch {
+            val baseDesign = item.toTraceableDesign()
+            val vectorizedStrokes = withContext(Dispatchers.Default) {
+                KolamLineVectorizer.vectorizeFromPath(
+                    extractedPatternPath = item.extractedPatternPath,
+                    targetDots = baseDesign.dots,
+                    primaryColorHex = baseDesign.brushColorHex,
+                    preferBorderOrder = item.category == ExtractedKolamCategory.BORDER
+                )
+            }
+            val playableDesign = baseDesign.copy(
+                markerStrokes = vectorizedStrokes,
+                hideAutoWeave = true
+            )
+            applyActiveDesignResettingStage(playableDesign)
+            _drawState.update {
+                it.copy(
+                    traceReferenceImagePath = item.extractedPatternPath,
+                    traceReferenceOpacity = 0.24f
+                )
+            }
+            _homeExploreSelected.value = false
+            selectTab(AppDestination.LEARN)
+            if (vectorizedStrokes.isNotEmpty()) {
+                _learnState.update { it.copy(progress = 0f, isPlaying = false) }
+                emitMessage("Loaded \"${item.designName}\" (${vectorizedStrokes.size} steps) — tap Play")
+            } else {
+                emitMessage("Could not trace strokes from this image. Try adjusting Threshold & saving again.")
+            }
+        }
+    }
+
+    /**
+     * Converts an extracted Kolam overlay into editable vector strokes and loads it into
+     * Draw Studio with a subtle reference overlay underneath so users can edit, recolor,
+     * erase, add dots/loops, and save a new Kolam Design.
+     */
+    fun editExtractedKolamInDraw(item: SavedExtractedKolam) {
+        hapticDoubleClick()
+        viewModelScope.launch {
+            val baseDesign = item.toTraceableDesign()
+            val vectorizedStrokes = withContext(Dispatchers.Default) {
+                KolamLineVectorizer.vectorizeFromPath(
+                    extractedPatternPath = item.extractedPatternPath,
+                    targetDots = baseDesign.dots,
+                    primaryColorHex = baseDesign.brushColorHex,
+                    preferBorderOrder = item.category == ExtractedKolamCategory.BORDER
+                )
+            }
+            val editableDesign = baseDesign.copy(
+                markerStrokes = vectorizedStrokes,
+                hideAutoWeave = true
+            )
+            applyActiveDesignResettingStage(editableDesign)
+            _drawState.update {
+                it.copy(
+                    traceReferenceImagePath = item.extractedPatternPath,
+                    traceReferenceOpacity = 0.26f,
+                    activeTool = if (vectorizedStrokes.isNotEmpty()) DrawCanvasTool.MARKER else it.activeTool
+                )
+            }
+            selectTab(AppDestination.DRAW)
+            emitMessage(
+                if (vectorizedStrokes.isNotEmpty()) {
+                    "Editing \"${item.designName}\" (${vectorizedStrokes.size} vector strokes) — tap Save to keep"
+                } else {
+                    "Tracing \"${item.designName}\" on ${item.estimatedGrid.badgeLabel}"
+                }
+            )
+        }
+    }
+
+    fun projectExtractedKolamInAr(item: SavedExtractedKolam) {
+        if (!settings.value.enable3dFeatures) {
+            emitMessage("Enable 3D & AR features in Settings first")
+            return
+        }
+        hapticDoubleClick()
+        addArDesignInstance(
+            design = item.toTraceableDesign(),
+            overlayImagePath = item.extractedPatternPath
+        )
+        selectTab(AppDestination.AR)
+        emitMessage("Projecting \"${item.designName}\" in AR")
+    }
+
+    fun deleteExtractedKolam(item: SavedExtractedKolam) {
+        hapticClick()
+        pendingExtractedDeletes.remove(item.id)?.cancel()
+        _extractedKolams.update { cur -> cur.filterNot { it.id == item.id } }
+        viewModelScope.launch(Dispatchers.IO) {
+            ExtractedKolamStore.deleteById(getApplication(), item.id, deleteFilesImmediately = false)
+            cloudSync.onLocalBackupDataChanged()
+        }
+        _undoDeleteExtractedEvents.tryEmit(item)
+        pendingExtractedDeletes[item.id] = viewModelScope.launch {
+            delay(5500L)
+            withContext(Dispatchers.IO) {
+                ExtractedKolamStore.deleteFilesQuietly(item)
+            }
+            pendingExtractedDeletes.remove(item.id)
+        }
+    }
+
+    fun undoDeleteExtractedKolam(item: SavedExtractedKolam) {
+        pendingExtractedDeletes.remove(item.id)?.cancel()
+        viewModelScope.launch(Dispatchers.IO) {
+            ExtractedKolamStore.restoreDeleted(getApplication(), item)
+            val reloaded = ExtractedKolamStore.loadAll(getApplication())
+            _extractedKolams.value = reloaded
+            cloudSync.onLocalBackupDataChanged()
+        }
+        emitMessage("Restored \"${item.designName}\"")
     }
 }

@@ -3,8 +3,8 @@ plugins {
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
-  // Firebase disabled: cloud backup uses each user's own personal Google Drive via OAuth.
-  // alias(libs.plugins.google.services)
+  // Firebase AI Logic enabled for Gemini photo extraction (cloud backup still uses personal Google Drive via OAuth).
+  alias(libs.plugins.google.services)
 }
 
 android {
@@ -84,7 +84,7 @@ secrets {
 // This makes it easy to add them back in the future if needed.
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
-  // implementation(platform(libs.firebase.bom))
+  implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.camera.camera2)
@@ -108,12 +108,12 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   // implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
-  // Firebase disabled (personal Google Drive backup only):
-  // implementation(libs.firebase.ai)
+  // Firebase AI Logic & App Check (Gemini photo extraction; personal Google Drive backup stays unchanged):
+  implementation(libs.firebase.ai)
   // implementation(libs.firebase.firestore)
   // implementation(libs.firebase.auth)
-  // implementation(libs.firebase.appcheck.recaptcha)
-  // implementation(libs.firebase.appcheck.debug)
+  implementation(libs.firebase.appcheck.recaptcha)
+  implementation(libs.firebase.appcheck.debug)
 
   // Personal Google Drive OAuth & REST API v3:
   implementation(libs.play.services.auth)

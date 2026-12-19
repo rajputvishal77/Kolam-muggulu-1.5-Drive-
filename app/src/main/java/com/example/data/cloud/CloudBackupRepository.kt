@@ -105,7 +105,8 @@ class CloudBackupRepository(
         driveMutex.withLock {
             try {
                 val jsonBytes = DriveBackupCodec.encode(document).toByteArray(Charsets.UTF_8)
-                val outStream = context.contentResolver.openOutputStream(uri, "wt")
+                val outStream = runCatching { context.contentResolver.openOutputStream(uri, "rwt") }.getOrNull()
+                    ?: runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
                     ?: context.contentResolver.openOutputStream(uri, "w")
                     ?: throw IOException("Could not open your Google Drive backup file for writing. Re-link the file to continue.")
 
@@ -360,8 +361,10 @@ class CloudBackupRepository(
     }
 
     private fun findCanonicalBackupFileLocked(accessToken: String): CanonicalDriveSelection {
+        val basePrefix = DRIVE_BACKUP_FILE_NAME.removeSuffix(".json")
         val query = "(appProperties has { key='$APP_PROPERTY_KEY' and value='$APP_PROPERTY_VALUE' } " +
-            "or name = '$DRIVE_BACKUP_FILE_NAME') and trashed = false"
+            "or name = '$DRIVE_BACKUP_FILE_NAME' " +
+            "or name contains '$basePrefix') and trashed = false"
 
         val url = DRIVE_FILES_URL.toHttpUrl()
             .newBuilder()

@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Edit
@@ -101,6 +102,7 @@ import com.example.ui.GalleryFilter
 import com.example.ui.KolamViewModel
 import com.example.ui.components.ExpressiveActionMenuItem
 import com.example.ui.components.ExpressiveMenuGroupHeader
+import com.example.ui.components.ExtractedKolamCard
 import com.example.ui.components.KolamMiniPreviewCanvas
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.M3EmptyStateCard
@@ -118,6 +120,7 @@ fun GalleryScreen(
     modifier: Modifier = Modifier
 ) {
     val designs by viewModel.filteredGalleryDesigns.collectAsStateWithLifecycle()
+    val extractedDesigns by viewModel.filteredExtractedKolams.collectAsStateWithLifecycle()
     val galleryState by viewModel.galleryState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
@@ -193,6 +196,26 @@ fun GalleryScreen(
                         .weight(1f)
                         .testTag("gallery_search_input")
                 )
+
+                Surface(
+                    onClick = { viewModel.openExtractKolamSheet() },
+                    color = colorScheme.primaryContainer,
+                    contentColor = colorScheme.onPrimaryContainer,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.42f)),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .m3SpringPress()
+                        .testTag("gallery_extract_photo_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.DocumentScanner,
+                            contentDescription = "Extract Kolam from photo",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
 
                 Surface(
                     onClick = { viewModel.openImportDialog("") },
@@ -300,29 +323,31 @@ fun GalleryScreen(
                     }
                 }
 
-                FilterChip(
-                    selected = galleryState.selectionMode,
-                    onClick = { viewModel.toggleGallerySelectionMode() },
-                    shape = CircleShape,
-                    label = {
-                        Text(
-                            text = if (galleryState.selectionMode) "${galleryState.selectedIds.size} Selected" else "Select",
-                            maxLines = 1
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = colorScheme.surfaceContainer,
-                        selectedContainerColor = colorScheme.secondaryContainer,
-                        selectedLabelColor = colorScheme.onSecondaryContainer
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
+                if (galleryState.filter != GalleryFilter.EXTRACTED) {
+                    FilterChip(
                         selected = galleryState.selectionMode,
-                        borderColor = colorScheme.outlineVariant,
-                        selectedBorderColor = colorScheme.primary.copy(alpha = 0.45f)
-                    ),
-                    modifier = Modifier.testTag("gallery_select_mode_toggle")
-                )
+                        onClick = { viewModel.toggleGallerySelectionMode() },
+                        shape = CircleShape,
+                        label = {
+                            Text(
+                                text = if (galleryState.selectionMode) "${galleryState.selectedIds.size} Selected" else "Select",
+                                maxLines = 1
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = colorScheme.surfaceContainer,
+                            selectedContainerColor = colorScheme.secondaryContainer,
+                            selectedLabelColor = colorScheme.onSecondaryContainer
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = galleryState.selectionMode,
+                            borderColor = colorScheme.outlineVariant,
+                            selectedBorderColor = colorScheme.primary.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier.testTag("gallery_select_mode_toggle")
+                    )
+                }
             }
 
             // Bulk Selection Action Bar
@@ -374,7 +399,69 @@ fun GalleryScreen(
                 }
             }
 
-            if (designs.isEmpty()) {
+            if (galleryState.filter == GalleryFilter.EXTRACTED) {
+                if (extractedDesigns.isEmpty()) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            M3EmptyStateCard(
+                                icon = Icons.Rounded.DocumentScanner,
+                                title = "No extracted Kolams yet",
+                                subtitle = "Snap or upload any Kolam photo to isolate its chalk lines, detect dot grids, and trace or project in AR."
+                            )
+                            Button(
+                                onClick = { viewModel.openExtractKolamSheet() },
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("gallery_empty_extract_button")
+                            ) {
+                                Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Extract from Photo")
+                            }
+                        }
+                    }
+                } else {
+                    LazyVerticalStaggeredGrid(
+                        columns = StaggeredGridCells.Adaptive(164.dp),
+                        contentPadding = PaddingValues(
+                            start = 14.dp,
+                            end = 14.dp,
+                            top = 8.dp,
+                            bottom = systemNavBottom + bottomNavInsetPadding.calculateBottomPadding() + 84.dp
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalItemSpacing = 12.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("gallery_extracted_grid")
+                    ) {
+                        itemsIndexed(extractedDesigns, key = { _, item -> item.id }) { idx, item ->
+                            val previewHeight = if (idx % 3 == 1) 172.dp else 148.dp
+                            ExtractedKolamCard(
+                                item = item,
+                                previewHeight = previewHeight,
+                                showArAction = settings.enable3dFeatures,
+                                onStepByStep = { viewModel.openExtractedKolamInStepByStep(item) },
+                                onEditDesign = { viewModel.editExtractedKolamInDraw(item) },
+                                onProjectInAr = { viewModel.projectExtractedKolamInAr(item) },
+                                onDelete = { viewModel.deleteExtractedKolam(item) },
+                                modifier = Modifier.m3StaggeredEntrance(idx)
+                            )
+                        }
+                    }
+                }
+            } else if (designs.isEmpty()) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -450,10 +537,24 @@ fun GalleryScreen(
             }
         }
 
+        val onExtractedTab = galleryState.filter == GalleryFilter.EXTRACTED
         ExtendedFloatingActionButton(
-            onClick = { viewModel.selectTab(AppDestination.DRAW) },
-            icon = { Icon(Icons.Rounded.Draw, contentDescription = null) },
-            text = { Text("Draw Kolam", style = MaterialTheme.typography.labelLargeEmphasized) },
+            onClick = {
+                if (onExtractedTab) viewModel.openExtractKolamSheet()
+                else viewModel.selectTab(AppDestination.DRAW)
+            },
+            icon = {
+                Icon(
+                    if (onExtractedTab) Icons.Rounded.DocumentScanner else Icons.Rounded.Draw,
+                    contentDescription = null
+                )
+            },
+            text = {
+                Text(
+                    if (onExtractedTab) "Extract Photo" else "Draw Kolam",
+                    style = MaterialTheme.typography.labelLargeEmphasized
+                )
+            },
             shape = RoundedCornerShape(16.dp),
             containerColor = colorScheme.primary,
             contentColor = colorScheme.onPrimary,
@@ -461,7 +562,7 @@ fun GalleryScreen(
                 .align(Alignment.BottomEnd)
                 .padding(bottom = systemNavBottom + bottomNavInsetPadding.calculateBottomPadding() + 14.dp, end = 16.dp)
                 .m3SpringPress()
-                .testTag("gallery_draw_fab")
+                .testTag(if (onExtractedTab) "gallery_extract_fab" else "gallery_draw_fab")
         )
     }
 

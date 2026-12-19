@@ -373,7 +373,7 @@ fun CloudBackupSubPageContent(
                                 color = scheme.onSurface
                             )
                             Text(
-                                text = "Save all Kolam designs, taken & imported photos, 3D scans, dot grids, and settings in one single Drive file (${CloudBackupRepository.DRIVE_BACKUP_FILE_NAME}).",
+                                text = "Save all Kolam designs, extracted photos, 3D scans, dot grids, and settings in one single Drive file (${CloudBackupRepository.DRIVE_BACKUP_FILE_NAME}). On a second phone, tap 'Link Existing Drive Backup' and pick that same file.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant
                             )

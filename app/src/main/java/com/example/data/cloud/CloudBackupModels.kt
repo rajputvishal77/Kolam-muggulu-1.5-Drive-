@@ -98,6 +98,28 @@ data class BackedUpArPhoto(
     val lastModifiedMs: Long = 0L
 )
 
+data class BackedUpExtractedDesign(
+    val id: String,
+    val designName: String,
+    val category: String,
+    val tags: List<String> = emptyList(),
+    val gridRows: Int = 0,
+    val gridCols: Int = 0,
+    val gridType: String = "none",
+    val symmetry: String = "freehand",
+    val colorPalette: List<String> = listOf("#F8FAFC"),
+    val extractionNotes: String = "",
+    val invertedPattern: Boolean = false,
+    val thresholdLevel: Float = 0.52f,
+    val contrastLevel: Float = 1.35f,
+    val createdAtMs: Long = 0L,
+    val updatedAtMs: Long = 0L,
+    val originalPhotoBase64: String = "",
+    val originalPhotoExt: String = "webp",
+    val extractedPatternBase64: String = "",
+    val extractedPatternExt: String = "png"
+)
+
 data class DriveBackupDocument(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val appName: String = "Kolam Muggulu",
@@ -112,13 +134,14 @@ data class DriveBackupDocument(
     val dotPresets: List<DotPreset> = emptyList(),
     val exploreUploads: List<BackedUpExploreUpload> = emptyList(),
     val saved3dAreas: List<BackedUp3dArea> = emptyList(),
-    val arPhotos: List<BackedUpArPhoto> = emptyList()
+    val arPhotos: List<BackedUpArPhoto> = emptyList(),
+    val extractedDesigns: List<BackedUpExtractedDesign> = emptyList()
 ) {
     val totalBackedUpPhotosAndFiles: Int
-        get() = exploreUploads.size + saved3dAreas.size + arPhotos.size
+        get() = exploreUploads.size + saved3dAreas.size + arPhotos.size + extractedDesigns.size
 
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 2
+        const val CURRENT_SCHEMA_VERSION = 3
     }
 }
 
@@ -201,6 +224,7 @@ object DriveBackupCodec {
     private const val MAX_EXPLORE_UPLOADS = 150
     private const val MAX_SAVED_3D_AREAS = 80
     private const val MAX_AR_PHOTOS = 60
+    private const val MAX_EXTRACTED_DESIGNS = 120
     private const val MAX_SINGLE_BINARY_B64_CHARS = 8 * 1024 * 1024
     private const val MAX_TEXT_FILE_CHARS = 2 * 1024 * 1024
     private const val MAX_DOTS = 1000
@@ -232,6 +256,7 @@ object DriveBackupCodec {
     fun sanitizeImageExtension(raw: String): String {
         return when (raw.trim().lowercase().removePrefix(".")) {
             "png" -> "png"
+            "webp" -> "webp"
             "jpg", "jpeg" -> "jpg"
             else -> "jpg"
         }
@@ -296,11 +321,18 @@ object DriveBackupCodec {
         }
         root.put("arPhotos", arPhotosArr)
 
+        val extractedArr = JSONArray()
+        for (ext in document.extractedDesigns.take(MAX_EXTRACTED_DESIGNS)) {
+            extractedArr.put(encodeExtractedDesign(ext))
+        }
+        root.put("extractedDesigns", extractedArr)
+
         return root.toString()
     }
 
     fun decode(rawJson: String): DriveBackupDocument {
-        val root = JSONObject(rawJson)
+        val cleanedJson = rawJson.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+        val root = JSONObject(cleanedJson)
         val schemaVersion = root.optInt("schemaVersion", DriveBackupDocument.CURRENT_SCHEMA_VERSION)
         val appName = root.optString("appName", "Kolam Muggulu").take(80)
         val updatedAtMs = root.optLong("updatedAtMs", 0L).coerceAtLeast(0L)
@@ -368,6 +400,18 @@ object DriveBackupCodec {
             }
         }.sortedByDescending { it.lastModifiedMs }
 
+        // Backward-safe: older backups without "extractedDesigns" default cleanly to emptyList().
+        val extractedArr = root.optJSONArray("extractedDesigns")
+        val extractedDesigns = buildList {
+            if (extractedArr != null) {
+                val count = extractedArr.length().coerceAtMost(MAX_EXTRACTED_DESIGNS)
+                for (i in 0 until count) {
+                    val item = extractedArr.optJSONObject(i) ?: continue
+                    decodeExtractedDesign(item)?.let { add(it) }
+                }
+            }
+        }.sortedByDescending { it.updatedAtMs }
+
         return DriveBackupDocument(
             schemaVersion = schemaVersion,
             appName = appName,
@@ -382,7 +426,82 @@ object DriveBackupCodec {
             dotPresets = dotPresets,
             exploreUploads = exploreUploads,
             saved3dAreas = saved3dAreas,
-            arPhotos = arPhotos
+            arPhotos = arPhotos,
+            extractedDesigns = extractedDesigns
+        )
+    }
+
+    private fun encodeExtractedDesign(item: BackedUpExtractedDesign): JSONObject = JSONObject().apply {
+        put("id", sanitizeFileSegment(item.id, "ext"))
+        put("designName", item.designName.trim().ifBlank { "Extracted Kolam" }.take(60))
+        put("category", item.category.trim().take(32))
+        put("tags", JSONArray(item.tags.take(8)))
+        put("gridRows", item.gridRows.coerceIn(0, 25))
+        put("gridCols", item.gridCols.coerceIn(0, 25))
+        put("gridType", item.gridType.trim().lowercase().take(16))
+        put("symmetry", item.symmetry.trim().take(32))
+        put("colorPalette", JSONArray(item.colorPalette.take(5)))
+        put("extractionNotes", item.extractionNotes.trim().take(240))
+        put("invertedPattern", item.invertedPattern)
+        put("thresholdLevel", item.thresholdLevel.toDouble().coerceIn(0.0, 1.0))
+        put("contrastLevel", item.contrastLevel.toDouble().coerceIn(0.5, 2.5))
+        put("createdAtMs", item.createdAtMs.coerceAtLeast(0L))
+        put("updatedAtMs", item.updatedAtMs.coerceAtLeast(0L))
+        put("originalPhotoExt", sanitizeImageExtension(item.originalPhotoExt))
+        if (item.originalPhotoBase64.isNotBlank() && item.originalPhotoBase64.length <= MAX_SINGLE_BINARY_B64_CHARS) {
+            put("originalPhotoBase64", item.originalPhotoBase64)
+        }
+        put("extractedPatternExt", sanitizeImageExtension(item.extractedPatternExt))
+        if (item.extractedPatternBase64.isNotBlank() && item.extractedPatternBase64.length <= MAX_SINGLE_BINARY_B64_CHARS) {
+            put("extractedPatternBase64", item.extractedPatternBase64)
+        }
+    }
+
+    private fun decodeExtractedDesign(obj: JSONObject): BackedUpExtractedDesign? {
+        val rawId = obj.optString("id", "").trim()
+        val patternB64 = obj.optString("extractedPatternBase64", "")
+        if (rawId.isBlank() || patternB64.isBlank() || patternB64.length > MAX_SINGLE_BINARY_B64_CHARS) return null
+        val tagsArr = obj.optJSONArray("tags")
+        val tags = buildList {
+            if (tagsArr != null) {
+                for (i in 0 until tagsArr.length().coerceAtMost(8)) {
+                    val t = tagsArr.optString(i, "").trim().take(24)
+                    if (t.isNotEmpty()) add(t)
+                }
+            }
+        }
+        val palArr = obj.optJSONArray("colorPalette")
+        val palette = buildList {
+            if (palArr != null) {
+                for (i in 0 until palArr.length().coerceAtMost(5)) {
+                    val hex = normalizeHexColor(palArr.optString(i, ""), "")
+                    if (hex.isNotBlank()) add(hex)
+                }
+            }
+        }.ifEmpty { listOf("#F8FAFC") }
+        val origB64 = obj.optString("originalPhotoBase64", "")
+            .takeIf { it.length <= MAX_SINGLE_BINARY_B64_CHARS }.orEmpty()
+        val created = obj.optLong("createdAtMs", System.currentTimeMillis()).coerceAtLeast(0L)
+        return BackedUpExtractedDesign(
+            id = sanitizeFileSegment(rawId, "ext"),
+            designName = obj.optString("designName", "Extracted Kolam").ifBlank { "Extracted Kolam" }.take(60),
+            category = obj.optString("category", "PULLI_DOT").take(32),
+            tags = tags,
+            gridRows = obj.optInt("gridRows", 0).coerceIn(0, 25),
+            gridCols = obj.optInt("gridCols", 0).coerceIn(0, 25),
+            gridType = obj.optString("gridType", "none").take(16),
+            symmetry = obj.optString("symmetry", "freehand").take(32),
+            colorPalette = palette,
+            extractionNotes = obj.optString("extractionNotes", "").take(240),
+            invertedPattern = obj.optBoolean("invertedPattern", false),
+            thresholdLevel = obj.optDouble("thresholdLevel", 0.52).toFloat().coerceIn(0f, 1f),
+            contrastLevel = obj.optDouble("contrastLevel", 1.35).toFloat().coerceIn(0.5f, 2.5f),
+            createdAtMs = created,
+            updatedAtMs = obj.optLong("updatedAtMs", created).coerceAtLeast(0L),
+            originalPhotoBase64 = origB64,
+            originalPhotoExt = sanitizeImageExtension(obj.optString("originalPhotoExt", "webp")),
+            extractedPatternBase64 = patternB64,
+            extractedPatternExt = sanitizeImageExtension(obj.optString("extractedPatternExt", "png"))
         )
     }
 

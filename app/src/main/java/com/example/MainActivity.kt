@@ -77,6 +77,7 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -111,6 +112,7 @@ import com.example.ui.screens.GalleryScreen
 import com.example.ui.screens.LearnScreen
 import com.example.ui.sheets.ColorPaletteSheet
 import com.example.ui.sheets.CustomizeDotsSheet
+import com.example.ui.sheets.ExtractKolamSheet
 import com.example.ui.sheets.LookAndFeelSheet
 import com.example.ui.sheets.PdfExportSheet
 import com.example.ui.sheets.SettingsSheet
@@ -122,12 +124,14 @@ import com.example.ui.theme.M3Motion
 import com.example.ui.theme.OrionPolygonBadge
 import com.example.ui.theme.RobotoMonoFontFamily
 import com.example.ui.theme.m3SpringPress
+import com.example.ui.util.configureAppCheck
 
 class MainActivity : ComponentActivity() {
     private val viewModel: KolamViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         handleIncomingIntent(intent)
 
@@ -195,6 +199,7 @@ fun KolamStudioApp(viewModel: KolamViewModel) {
     val showPaletteSheet by viewModel.showPaletteSheet.collectAsStateWithLifecycle()
     val showSplatterSheet by viewModel.showSplatterSheet.collectAsStateWithLifecycle()
     val showLookAndFeelSheet by viewModel.showLookAndFeelSheet.collectAsStateWithLifecycle()
+    val extractSession by viewModel.extractSession.collectAsStateWithLifecycle()
     val importDialogInput by viewModel.importDialogInput.collectAsStateWithLifecycle()
 
     val visibleNavTabs = remember(settings.enable3dFeatures) {
@@ -206,7 +211,7 @@ fun KolamStudioApp(viewModel: KolamViewModel) {
         (currentTab == AppDestination.AR && arState.hideUi)
     val anyModalOpen = showDotsSheet || showSettingsSheet || showShareSheet ||
         showPdfSheet || showVideoSheet || showPaletteSheet || showSplatterSheet ||
-        showLookAndFeelSheet || importDialogInput != null
+        showLookAndFeelSheet || extractSession.isSheetOpen || importDialogInput != null
 
     BackHandler(
         enabled = currentTab != AppDestination.LEARN &&
@@ -235,6 +240,21 @@ fun KolamStudioApp(viewModel: KolamViewModel) {
                 message = msg,
                 duration = SnackbarDuration.Short
             )
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.undoDeleteExtractedEvents.collect { deleted ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = "Deleted \"${deleted.designName}\"",
+                actionLabel = "Undo",
+                withDismissAction = true,
+                duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                viewModel.undoDeleteExtractedKolam(deleted)
+            }
         }
     }
 
@@ -466,6 +486,12 @@ fun KolamStudioApp(viewModel: KolamViewModel) {
         LookAndFeelSheet(
             viewModel = viewModel,
             onDismiss = { viewModel.setShowLookAndFeelSheet(false) }
+        )
+    }
+    if (extractSession.isSheetOpen) {
+        ExtractKolamSheet(
+            viewModel = viewModel,
+            onDismiss = { viewModel.closeExtractKolamSheet() }
         )
     }
     if (importDialogInput != null) {

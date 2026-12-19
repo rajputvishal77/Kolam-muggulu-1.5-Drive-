@@ -9,6 +9,7 @@ import com.example.data.ArPhotoStore
 import com.example.data.DriveSessionMetadata
 import com.example.data.Explore3dAreaStore
 import com.example.data.ExploreUploadStore
+import com.example.data.ExtractedKolamStore
 import com.example.data.KolamRepository
 import com.example.data.cloud.CloudBackupRepository
 import com.example.data.cloud.CloudSyncMerger
@@ -48,6 +49,7 @@ private data class FullRestoreSummary(
     val designsAdded: Int,
     val designsUpdated: Int,
     val photosAndFilesRestored: Int,
+    val extractedRestored: Int,
     val presetsAdded: Int,
     val settingsRestored: Boolean
 )
@@ -64,7 +66,8 @@ class CloudSyncCoordinator(
     private val localRepository: KolamRepository,
     private val scope: CoroutineScope,
     private val onEmitMessage: (String) -> Unit,
-    private val onExploreDataRestored: () -> Unit = {}
+    private val onExploreDataRestored: () -> Unit = {},
+    private val onExtractedDesignsRestored: () -> Unit = {}
 ) {
     companion object {
         private const val MODE_LINKED_FILE = "LINKED_FILE"
@@ -941,21 +944,69 @@ class CloudSyncCoordinator(
         val downloadRes = driveRepository.downloadSingleBackup(accessToken, updatedSession.backupFileId)
         downloadRes.onSuccess { readResult ->
             val remoteDoc = readResult.document
+            val fileMeta = readResult.fileMeta
             if (remoteDoc != null) {
-                restoreFullBackupDocument(
+                val localCount = localRepository.getAllDesignsOnce().size
+                val isFreshInstall = localCount <= 1 && ExtractedKolamStore.loadAll(appContext).isEmpty()
+                val summary = restoreFullBackupDocument(
                     doc = remoteDoc,
-                    includeSettings = _uiState.value.autoSyncEnabled,
-                    preferCloudOnConflict = false
+                    includeSettings = _uiState.value.autoSyncEnabled || isFreshInstall,
+                    preferCloudOnConflict = isFreshInstall
                 )
+                val nowMs = System.currentTimeMillis()
+                localRepository.setLastCloudSyncAtMs(nowMs)
+                if (fileMeta != null) {
+                    val prevMeta = localRepository.getDriveSessionMetadataOnce()
+                    localRepository.saveDriveSessionMetadata(
+                        prevMeta.copy(
+                            backupFileId = fileMeta.id,
+                            backupFileName = fileMeta.name,
+                            backupFileSizeBytes = fileMeta.sizeBytes
+                        )
+                    )
+                }
+                val restoreMsg = formatRestoreMessage(
+                    prefix = "Connected & restored",
+                    upToDatePrefix = "Connected & up to date",
+                    doc = remoteDoc,
+                    summary = summary
+                )
+                _uiState.update {
+                    it.copy(
+                        isSyncing = false,
+                        cloudDesignCount = remoteDoc.designs.size,
+                        cloudFavoriteCount = remoteDoc.designs.count { d -> d.isFavorite },
+                        cloudPhotoCount = remoteDoc.totalBackedUpPhotosAndFiles,
+                        cloudPresetCount = remoteDoc.dotPresets.size,
+                        hasCloudSettings = remoteDoc.settings != null,
+                        lastSyncedAtMs = maxOf(nowMs, remoteDoc.updatedAtMs),
+                        lastSyncedDevice = remoteDoc.deviceName,
+                        backupFileId = fileMeta?.id ?: it.backupFileId,
+                        backupFileName = fileMeta?.name ?: it.backupFileName,
+                        backupFileSizeBytes = fileMeta?.sizeBytes ?: it.backupFileSizeBytes,
+                        statusMessage = restoreMsg,
+                        errorMessage = null
+                    )
+                }
+                onEmitMessage(restoreMsg)
+            } else {
+                // Do NOT silently create a blank backup file on a second phone when no file is
+                // visible under drive.file OAuth scope (e.g., if Phone 1 used SAF 'Save Backup').
+                val notice = "Connected to ${user.email.ifBlank { user.displayName }}. No Drive API backup was found — if your other phone used 'Save Backup in Google Drive', disconnect and tap 'Link Existing Drive Backup', or tap 'Back Up Now' to create a new backup."
+                _uiState.update {
+                    it.copy(
+                        isSyncing = false,
+                        cloudDesignCount = 0,
+                        cloudFavoriteCount = 0,
+                        cloudPhotoCount = 0,
+                        cloudPresetCount = 0,
+                        hasCloudSettings = false,
+                        statusMessage = notice,
+                        errorMessage = null
+                    )
+                }
+                onEmitMessage("No Drive API backup found — use 'Link Existing Drive Backup' or tap 'Back Up Now'")
             }
-
-            val knownId = readResult.fileMeta?.id ?: updatedSession.backupFileId
-            executeOAuthBackupWithToken(
-                accessToken = accessToken,
-                silent = false,
-                overrideKnownFileId = knownId,
-                connectedUserBanner = user.email.ifBlank { user.displayName }
-            )
         }.onFailure { err ->
             val friendly = userFriendlyCloudErrorMessage(err)
             _uiState.update {
@@ -1320,6 +1371,7 @@ class CloudSyncCoordinator(
         val areaEntities = localRepository.getAllSaved3dAreaEntitiesOnce()
         val saved3dAreas = Explore3dAreaStore.exportEntitiesForBackup(areaEntities)
         val arPhotos = ArPhotoStore.exportAllForBackup(appContext)
+        val extractedDesigns = ExtractedKolamStore.exportAllForBackup(appContext)
 
         DriveBackupDocument(
             schemaVersion = DriveBackupDocument.CURRENT_SCHEMA_VERSION,
@@ -1334,7 +1386,8 @@ class CloudSyncCoordinator(
             dotPresets = dotPresets,
             exploreUploads = exploreUploads,
             saved3dAreas = saved3dAreas,
-            arPhotos = arPhotos
+            arPhotos = arPhotos,
+            extractedDesigns = extractedDesigns
         )
     }
 
@@ -1347,6 +1400,7 @@ class CloudSyncCoordinator(
         var designsAdded = 0
         var designsUpdated = 0
         var photosRestored = 0
+        var extractedRestored = 0
         var presetsAdded = 0
         var appliedSettings = false
         var exploreChanged = false
@@ -1402,6 +1456,19 @@ class CloudSyncCoordinator(
             if (doc.arPhotos.isNotEmpty()) {
                 photosRestored += ArPhotoStore.restoreFromBackup(appContext, doc.arPhotos)
             }
+
+            if (doc.extractedDesigns.isNotEmpty()) {
+                val restoredExtracted = ExtractedKolamStore.restoreFromBackup(
+                    context = appContext,
+                    items = doc.extractedDesigns,
+                    preferCloudOnConflict = preferCloudOnConflict
+                )
+                if (restoredExtracted > 0) {
+                    extractedRestored = restoredExtracted
+                    photosRestored += restoredExtracted
+                    onExtractedDesignsRestored()
+                }
+            }
         } finally {
             applyingRemoteDesigns.set(false)
         }
@@ -1419,6 +1486,7 @@ class CloudSyncCoordinator(
             designsAdded = designsAdded,
             designsUpdated = designsUpdated,
             photosAndFilesRestored = photosRestored,
+            extractedRestored = extractedRestored,
             presetsAdded = presetsAdded,
             settingsRestored = appliedSettings
         )
@@ -1443,8 +1511,10 @@ class CloudSyncCoordinator(
         val parts = buildList {
             if (summary.designsAdded > 0) add("${summary.designsAdded} design${if (summary.designsAdded == 1) "" else "s"} added")
             if (summary.designsUpdated > 0) add("${summary.designsUpdated} updated")
-            if (summary.photosAndFilesRestored > 0) {
-                add("${summary.photosAndFilesRestored} photo${if (summary.photosAndFilesRestored == 1) "" else "s"}/file${if (summary.photosAndFilesRestored == 1) "" else "s"}")
+            if (summary.extractedRestored > 0) add("${summary.extractedRestored} extracted")
+            val otherMedia = (summary.photosAndFilesRestored - summary.extractedRestored).coerceAtLeast(0)
+            if (otherMedia > 0) {
+                add("$otherMedia photo${if (otherMedia == 1) "" else "s"}/file${if (otherMedia == 1) "" else "s"}")
             }
             if (summary.presetsAdded > 0) add("${summary.presetsAdded} dot grid${if (summary.presetsAdded == 1) "" else "s"}")
             if (summary.settingsRestored) add("settings restored")
