@@ -70,6 +70,7 @@ import com.example.engine.TraceGuideSegment
 import com.example.engine.TraceMasteryTier
 import com.example.engine.TracePracticeEngine
 import com.example.ui.util.KolamHaptics
+import com.example.ui.util.appCheckStatusDetail
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -4515,8 +4516,13 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
                 throw e
             } catch (e: Exception) {
                 Log.e("KolamViewModel", "Gemini Kolam extraction failed", e)
-                val friendly = e.message?.takeIf { it.isNotBlank() }
+                val baseMessage = e.message?.takeIf { it.isNotBlank() }
                     ?: "Gemini could not analyze this photo. Please check your connection and retry."
+                val friendly = if (baseMessage.contains("app check", ignoreCase = true) && !appCheckStatusDetail.isNullOrBlank()) {
+                    "$baseMessage\n$appCheckStatusDetail"
+                } else {
+                    baseMessage
+                }
                 _extractSession.update {
                     it.copy(runState = ExtractionRunState.Error(friendly))
                 }
@@ -4546,8 +4552,13 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
                 throw e
             } catch (e: Exception) {
                 Log.e("KolamViewModel", "AI clean redraw failed", e)
-                val msg = e.message?.takeIf { it.isNotBlank() }
+                val baseMsg = e.message?.takeIf { it.isNotBlank() }
                     ?: "AI clean redraw is currently unavailable. You can adjust Threshold and Contrast below."
+                val msg = if (baseMsg.contains("app check", ignoreCase = true) && !appCheckStatusDetail.isNullOrBlank()) {
+                    "$baseMsg\n$appCheckStatusDetail"
+                } else {
+                    baseMsg
+                }
                 _extractSession.update {
                     it.copy(isAiRedrawing = false, aiRedrawError = msg)
                 }

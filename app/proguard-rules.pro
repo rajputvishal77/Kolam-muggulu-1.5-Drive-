@@ -29,4 +29,7 @@
 -keep class androidx.credentials.** { *; }
 -dontwarn com.google.android.gms.auth.**
 
-
+# Preserve Firebase App Check & reCAPTCHA Enterprise classes in minified release builds
+-keep class com.google.firebase.appcheck.** { *; }
+-keep class com.google.android.recaptcha.** { *; }
+-dontwarn com.google.android.recaptcha.**

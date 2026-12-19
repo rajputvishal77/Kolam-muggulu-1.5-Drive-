@@ -14,7 +14,10 @@ private const val TAG = "AppCheckInit"
 private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
 private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
-private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
+
+@Volatile
+var appCheckStatusDetail: String? = null
+    private set
 
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
@@ -43,24 +46,29 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                 DebugAppCheckProviderFactory.getInstance()
             )
+            appCheckStatusDetail = "Debug App Check active. Verify this debug token is registered in Firebase App Check."
             Log.d(TAG, "DebugAppCheckProviderFactory installed.")
         } else {
-            val resId = context.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", context.packageName)
+            val resId = context.resources.getIdentifier("recaptcha_site_key", "string", context.packageName)
             if (resId != 0) {
                 val siteKey = context.getString(resId)
                 if (siteKey.isNotBlank()) {
                     FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                         RecaptchaAppCheckProviderFactory.getInstance(siteKey)
                     )
+                    appCheckStatusDetail = "This release build may be using a signing key (SHA-256) not registered in Firebase App Check / reCAPTCHA Enterprise."
                     Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
                 } else {
+                    appCheckStatusDetail = "recaptcha_site_key is blank in this release APK."
                     Log.e(TAG, "recaptcha_site_key resource string is blank.")
                 }
             } else {
+                appCheckStatusDetail = "recaptcha_site_key is missing in this release APK. Commit app/src/main/res/values/firebase_applet_config.xml or add the RECAPTCHA_SITE_KEY GitHub secret."
                 Log.e(TAG, "recaptcha_site_key string resource not found in package.")
             }
         }
     } catch (e: Exception) {
+        appCheckStatusDetail = "App Check init error: ${e.message ?: e::class.java.simpleName}"
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
     }
 }
