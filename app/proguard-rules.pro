@@ -16,3 +16,15 @@
 # Preserve line numbers for stack traces
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# OkHttp optional JVM TLS platform adapters (not used on Android)
+-dontwarn org.bouncycastle.jsse.**
+-dontwarn org.bouncycastle.jsse.provider.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
+
+# Preserve Google Play Services Identity / Drive OAuth & Credentials classes in release builds
+-keep class com.google.android.gms.auth.api.identity.** { *; }
+-keep class com.google.android.gms.common.api.** { *; }
+-keep class androidx.credentials.** { *; }
+-dontwarn com.google.android.gms.auth.**
