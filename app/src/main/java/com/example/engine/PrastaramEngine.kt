@@ -228,7 +228,58 @@ object PrastaramEngine {
             .toList()
     }
 
+    /**
+     * Finds every 2×2 square of Pulli dots `(TL, TR, BL, BR)` that can host a Red Dot
+     * cell-center diagonal crossing gate at `(TL.x2 + 1, TL.y2 + 1)`.
+     */
+    fun findDiagonalGateSites(dots: List<DotCoord>): List<DiagonalGateSite> {
+        if (dots.size < 4) return emptyList()
+        val dotSet = dots.toHashSet()
+        val result = ArrayList<DiagonalGateSite>()
+        for (tl in dots) {
+            val tr = DotCoord(tl.x2 + 2, tl.y2)
+            val bl = DotCoord(tl.x2, tl.y2 + 2)
+            val br = DotCoord(tl.x2 + 2, tl.y2 + 2)
+            if (tr in dotSet && bl in dotSet && br in dotSet) {
+                result.add(
+                    DiagonalGateSite(
+                        cellX2 = tl.x2 + 1,
+                        cellY2 = tl.y2 + 1,
+                        topLeft = tl,
+                        topRight = tr,
+                        bottomLeft = bl,
+                        bottomRight = br
+                    )
+                )
+            }
+        }
+        return result.sortedWith(compareBy({ it.cellY2 }, { it.cellX2 }))
+    }
+
+    fun getDiagonalGateMode(
+        site: DiagonalGateSite,
+        openGates: Map<GateCoord, Boolean>
+    ): DiagonalGateMode {
+        val mainOpen = isGateOpen(site.mainCoord, openGates)
+        val antiOpen = isGateOpen(site.antiCoord, openGates)
+        return when {
+            mainOpen && antiOpen -> DiagonalGateMode.BOTH
+            mainOpen -> DiagonalGateMode.MAIN
+            antiOpen -> DiagonalGateMode.ANTI
+            else -> DiagonalGateMode.NONE
+        }
+    }
+
     private data class EdgeKey(val x4: Int, val y4: Int, val dirX: Int, val dirY: Int)
+
+    private data class DiagRewire(
+        val arrX2: Int,
+        val arrY2: Int,
+        val arrDirX: Int,
+        val arrDirY: Int,
+        val midPoint: GridPoint,
+        val twinEdge: EdgeKey
+    )
 
     /**
      * Traces all closed Kolam loops across the Pulli lattice using mirror-reflection physics.
@@ -518,6 +569,48 @@ object PrastaramEngine {
             staggeredWallBridge[wallB] = wallA to bridgeMid
         }
 
+        // Build exact bijective diagonal crossing rewires for active Red Dot cell-center gates.
+        val diagSites = findDiagonalGateSites(dots)
+        val diagRewireMap = HashMap<EdgeKey, DiagRewire>(diagSites.size * 8)
+        for (ds in diagSites) {
+            val mainOpen = isGateOpen(ds.mainCoord, openGates)
+            val antiOpen = isGateOpen(ds.antiCoord, openGates)
+            if (!mainOpen && !antiOpen) continue
+            val cx = ds.cellX2
+            val cy = ds.cellY2
+            val topX = cx
+            val topY = cy - 1
+            val rightX = cx + 1
+            val rightY = cy
+            val botX = cx
+            val botY = cy + 1
+            val leftX = cx - 1
+            val leftY = cy
+            val mid = GridPoint(ds.worldX, ds.worldY)
+            if (mainOpen) {
+                // `\` crossing connecting top-left (T<->L) and bottom-right (B<->R) through C
+                diagRewireMap[EdgeKey(topX, topY, -1, 1)] =
+                    DiagRewire(botX, botY, -1, 1, mid, EdgeKey(botX, botY, 1, -1))
+                diagRewireMap[EdgeKey(botX, botY, 1, -1)] =
+                    DiagRewire(topX, topY, 1, -1, mid, EdgeKey(topX, topY, -1, 1))
+                diagRewireMap[EdgeKey(leftX, leftY, 1, -1)] =
+                    DiagRewire(rightX, rightY, 1, -1, mid, EdgeKey(rightX, rightY, -1, 1))
+                diagRewireMap[EdgeKey(rightX, rightY, -1, 1)] =
+                    DiagRewire(leftX, leftY, -1, 1, mid, EdgeKey(leftX, leftY, 1, -1))
+            }
+            if (antiOpen) {
+                // `/` crossing connecting top-right (T<->R) and bottom-left (B<->L) through C
+                diagRewireMap[EdgeKey(topX, topY, 1, 1)] =
+                    DiagRewire(botX, botY, 1, 1, mid, EdgeKey(botX, botY, -1, -1))
+                diagRewireMap[EdgeKey(botX, botY, -1, -1)] =
+                    DiagRewire(topX, topY, -1, -1, mid, EdgeKey(topX, topY, 1, 1))
+                diagRewireMap[EdgeKey(rightX, rightY, -1, -1)] =
+                    DiagRewire(leftX, leftY, -1, -1, mid, EdgeKey(leftX, leftY, 1, 1))
+                diagRewireMap[EdgeKey(leftX, leftY, 1, 1)] =
+                    DiagRewire(rightX, rightY, 1, 1, mid, EdgeKey(rightX, rightY, -1, -1))
+            }
+        }
+
         val clampedRadius = loopRadius.coerceIn(0.22f, 0.52f)
         val bounceScale = clampedRadius / 0.5f
 
@@ -543,10 +636,14 @@ object PrastaramEngine {
 
                 while (curr !in visited && guard < maxSteps) {
                     visited.add(curr)
+                    val diagRewire = diagRewireMap[curr]
                     val ex2 = curr.x4 + curr.dirX
                     val ey2 = curr.y4 + curr.dirY
-                    val reverseKey = EdgeKey(ex2, ey2, -curr.dirX, -curr.dirY)
-                    visited.add(reverseKey)
+                    if (diagRewire != null) {
+                        visited.add(diagRewire.twinEdge)
+                    } else {
+                        visited.add(EdgeKey(ex2, ey2, -curr.dirX, -curr.dirY))
+                    }
 
                     val candDot1 = DotCoord(curr.x4, ey2)
                     val candDot2 = DotCoord(ex2, curr.y4)
@@ -628,20 +725,50 @@ object PrastaramEngine {
                         )
                     }
 
-                    val arrivalGate = GateCoord(ex2, ey2)
-                    val site = siteMap[arrivalGate]
-                    val arrStaggered = staggeredWallBridge[arrivalGate]
-                    val hitVerticalWall = (currentDot.y2 == ey2)
-                    val isGateOpen = site != null && isGateOpen(arrivalGate, openGates)
+                    if (diagRewire != null) {
+                        tracedNodes.add(
+                            TracedLoopNode(
+                                point = diagRewire.midPoint,
+                                basePoint = diagRewire.midPoint,
+                                owningDot = currentDot,
+                                isPulled = false,
+                                cornerCurvature = curvature
+                            )
+                        )
+                        val arrivalGate = GateCoord(diagRewire.arrX2, diagRewire.arrY2)
+                        val site = siteMap[arrivalGate]
+                        val arrStaggered = staggeredWallBridge[arrivalGate]
+                        val arrDot1 = DotCoord(diagRewire.arrX2, diagRewire.arrY2 - diagRewire.arrDirY)
+                        val arrDot2 = DotCoord(diagRewire.arrX2 - diagRewire.arrDirX, diagRewire.arrY2)
+                        val arrDot = if (arrDot1 in dotSet) arrDot1 else arrDot2
+                        val hitVerticalWall = (arrDot.y2 == diagRewire.arrY2)
+                        val isGateOpen = site != null && isGateOpen(arrivalGate, openGates)
 
-                    curr = when {
-                        arrStaggered != null -> {
-                            val targetWall = arrStaggered.first
-                            EdgeKey(targetWall.x2, targetWall.y2, curr.dirX, curr.dirY)
+                        curr = when {
+                            arrStaggered != null -> {
+                                val targetWall = arrStaggered.first
+                                EdgeKey(targetWall.x2, targetWall.y2, diagRewire.arrDirX, diagRewire.arrDirY)
+                            }
+                            isGateOpen -> EdgeKey(diagRewire.arrX2, diagRewire.arrY2, diagRewire.arrDirX, diagRewire.arrDirY)
+                            hitVerticalWall -> EdgeKey(diagRewire.arrX2, diagRewire.arrY2, -diagRewire.arrDirX, diagRewire.arrDirY)
+                            else -> EdgeKey(diagRewire.arrX2, diagRewire.arrY2, diagRewire.arrDirX, -diagRewire.arrDirY)
                         }
-                        isGateOpen -> EdgeKey(ex2, ey2, curr.dirX, curr.dirY)
-                        hitVerticalWall -> EdgeKey(ex2, ey2, -curr.dirX, curr.dirY)
-                        else -> EdgeKey(ex2, ey2, curr.dirX, -curr.dirY)
+                    } else {
+                        val arrivalGate = GateCoord(ex2, ey2)
+                        val site = siteMap[arrivalGate]
+                        val arrStaggered = staggeredWallBridge[arrivalGate]
+                        val hitVerticalWall = (currentDot.y2 == ey2)
+                        val isGateOpen = site != null && isGateOpen(arrivalGate, openGates)
+
+                        curr = when {
+                            arrStaggered != null -> {
+                                val targetWall = arrStaggered.first
+                                EdgeKey(targetWall.x2, targetWall.y2, curr.dirX, curr.dirY)
+                            }
+                            isGateOpen -> EdgeKey(ex2, ey2, curr.dirX, curr.dirY)
+                            hitVerticalWall -> EdgeKey(ex2, ey2, -curr.dirX, curr.dirY)
+                            else -> EdgeKey(ex2, ey2, curr.dirX, -curr.dirY)
+                        }
                     }
                     guard++
                 }
@@ -1624,6 +1751,7 @@ object PrastaramEngine {
 
     fun analyzeGeometry(design: KolamDesign): KolamGeometry {
         val sites = findGateSites(design.dots)
+        val diagSites = findDiagonalGateSites(design.dots)
         val (loops, loopHandles) = if (design.hideAutoWeave) {
             emptyList<KolamLoop>() to emptyList()
         } else {
@@ -1645,7 +1773,7 @@ object PrastaramEngine {
         val totalArea = loops.sumOf { it.absArea.toDouble() }.toFloat()
         val totalComb = if (sites.size <= 1024) BigInteger.ONE.shiftLeft(sites.size) else BigInteger.ONE.shiftLeft(1024)
         val pingala = encodePingalaIndex(sites, design.openGates)
-        val symList = detectSupportedSymmetries(design.dots, sites, design.openGates)
+        val symList = detectSupportedSymmetries(design.dots, sites, design.openGates, diagSites)
 
         var minX = Float.MAX_VALUE
         var maxX = -Float.MAX_VALUE
@@ -1690,44 +1818,54 @@ object PrastaramEngine {
             maxY = maxY,
             loopHandles = loopHandles,
             markerStrokeMetrics = markerMetrics,
-            markerTotalLength = markerTotalLen
+            markerTotalLength = markerTotalLen,
+            diagonalGateSites = diagSites
         )
     }
 
     fun detectSupportedSymmetries(
         dots: List<DotCoord>,
         sites: List<GateSite>,
-        openGates: Map<GateCoord, Boolean>
+        openGates: Map<GateCoord, Boolean>,
+        diagonalSites: List<DiagonalGateSite> = emptyList()
     ): List<SymmetryClass> {
         if (dots.isEmpty()) return emptyList()
         val dotSet = dots.toHashSet()
         val siteSet = sites.map { it.coord }.toHashSet()
+        val diagCoords = if (diagonalSites.isEmpty()) emptySet() else buildSet {
+            for (ds in diagonalSites) {
+                add(ds.mainCoord)
+                add(ds.antiCoord)
+            }
+        }
+        val allSymGates = if (diagCoords.isEmpty()) sites.map { it.coord } else sites.map { it.coord } + diagCoords
+        val allSiteSet = if (diagCoords.isEmpty()) siteSet else siteSet + diagCoords
         fun isOpen(g: GateCoord): Boolean = isGateOpen(g, openGates)
 
         val hasMirrorH = dots.all { DotCoord(it.x2, -it.y2) in dotSet } &&
-            sites.all { g ->
-                val p = g.coord.mirrorY()
-                p in siteSet && isOpen(g.coord) == isOpen(p)
+            allSymGates.all { g ->
+                val p = g.mirrorY()
+                p in allSiteSet && isOpen(g) == isOpen(p)
             }
         val hasMirrorV = dots.all { DotCoord(-it.x2, it.y2) in dotSet } &&
-            sites.all { g ->
-                val p = g.coord.mirrorX()
-                p in siteSet && isOpen(g.coord) == isOpen(p)
+            allSymGates.all { g ->
+                val p = g.mirrorX()
+                p in allSiteSet && isOpen(g) == isOpen(p)
             }
         val hasC2 = dots.all { DotCoord(-it.x2, -it.y2) in dotSet } &&
-            sites.all { g ->
-                val p = g.coord.mirrorBoth()
-                p in siteSet && isOpen(g.coord) == isOpen(p)
+            allSymGates.all { g ->
+                val p = g.mirrorBoth()
+                p in allSiteSet && isOpen(g) == isOpen(p)
             }
         val hasC4 = dots.all { DotCoord(-it.y2, it.x2) in dotSet } &&
-            sites.all { g ->
-                val p = g.coord.rotateQuarterTurnsCw(1)
-                p in siteSet && isOpen(g.coord) == isOpen(p)
+            allSymGates.all { g ->
+                val p = g.rotateQuarterTurnsCw(1)
+                p in allSiteSet && isOpen(g) == isOpen(p)
             }
         val hasDiag = dots.all { DotCoord(it.y2, it.x2) in dotSet } &&
-            sites.all { g ->
-                val p = g.coord.swapXY()
-                p in siteSet && isOpen(g.coord) == isOpen(p)
+            allSymGates.all { g ->
+                val p = g.swapXY()
+                p in allSiteSet && isOpen(g) == isOpen(p)
             }
 
         val list = ArrayList<SymmetryClass>()

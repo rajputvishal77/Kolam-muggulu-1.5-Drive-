@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.engine.DiagonalGateMode
 import com.example.engine.DotCoord
 import com.example.engine.DrawAxisMode
 import com.example.engine.GateCoord
@@ -290,6 +291,94 @@ class PrastaramEngineTest {
         val eightXPartners = PrastaramEngine.getSymmetricHandlePartners(cornerHandle.key, pull, validKeys, DrawAxisMode.EIGHT_X)
         assertTrue("8x mirror should yield 4 or 8 symmetric partners", eightXPartners.size == 4 || eightXPartners.size == 8)
         assertTrue("All partner keys must exist in validKeys", eightXPartners.all { it.first in validKeys })
+    }
+
+    @Test
+    fun diagonalRedDotGatesConnectAcross2x2SquareInAllModes() {
+        val dots = PrastaramEngine.generateSquareDots(2, 2)
+        val diagSites = PrastaramEngine.findDiagonalGateSites(dots)
+        assertEquals(1, diagSites.size)
+        val cell = diagSites.first()
+        assertEquals(0, cell.cellX2)
+        assertEquals(0, cell.cellY2)
+        assertEquals(0f, cell.worldX, 0.001f)
+        assertEquals(0f, cell.worldY, 0.001f)
+
+        val orthoSites = PrastaramEngine.findGateSites(dots)
+        val allClosed = orthoSites.associate { it.coord to false }
+
+        // Default (NONE): 4 separate loops around the 4 dots
+        assertEquals(DiagonalGateMode.NONE, PrastaramEngine.getDiagonalGateMode(cell, allClosed))
+        assertEquals(4, PrastaramEngine.traceLoops(dots, allClosed).size)
+
+        // MAIN (\): TL and BR merge into a diagonal figure-8 -> 3 loops total, crossing through (0, 0)
+        val withMain = allClosed + (cell.mainCoord to true)
+        assertEquals(DiagonalGateMode.MAIN, PrastaramEngine.getDiagonalGateMode(cell, withMain))
+        val mainLoops = PrastaramEngine.traceLoops(dots, withMain)
+        assertEquals(3, mainLoops.size)
+        assertTrue(mainLoops.any { l -> l.vertices.any { abs(it.x) < 0.001f && abs(it.y) < 0.001f } })
+
+        // ANTI (/): TR and BL merge into a diagonal figure-8 -> 3 loops total, crossing through (0, 0)
+        val withAnti = allClosed + (cell.antiCoord to true)
+        assertEquals(DiagonalGateMode.ANTI, PrastaramEngine.getDiagonalGateMode(cell, withAnti))
+        val antiLoops = PrastaramEngine.traceLoops(dots, withAnti)
+        assertEquals(3, antiLoops.size)
+        assertTrue(antiLoops.any { l -> l.vertices.any { abs(it.x) < 0.001f && abs(it.y) < 0.001f } })
+
+        // BOTH (×): both diagonals cross through (0, 0) -> 2 diagonal figure-8 loops
+        val withBoth = allClosed + (cell.mainCoord to true) + (cell.antiCoord to true)
+        assertEquals(DiagonalGateMode.BOTH, PrastaramEngine.getDiagonalGateMode(cell, withBoth))
+        val bothLoops = PrastaramEngine.traceLoops(dots, withBoth)
+        assertEquals(2, bothLoops.size)
+        assertTrue(bothLoops.all { l -> l.vertices.any { abs(it.x) < 0.001f && abs(it.y) < 0.001f } })
+
+        // Open T & B + MAIN (\) -> 1 single-stroke Sikku loop!
+        val openTB = allClosed.toMutableMap().apply {
+            put(GateCoord(0, -1), true)
+            put(GateCoord(0, 1), true)
+            put(cell.mainCoord, true)
+        }
+        val sikkuLoops = PrastaramEngine.traceLoops(dots, openTB)
+        assertEquals(1, sikkuLoops.size)
+        assertTrue(sikkuLoops.first().arcLength > 0f)
+    }
+
+    @Test
+    fun diagonalGateSymmetryTransformsFlipDirectionAcrossMirrorsAndQuarterTurns() {
+        val m = GateCoord.diagonalMain(-1, -1)
+        assertTrue(m.isDiagonal && m.isDiagonalMain && !m.isDiagonalAnti && !m.isStaggered)
+        assertEquals(-1, m.cellX2)
+        assertEquals(-1, m.cellY2)
+
+        // Mirror X flips `\` to `/` at (+1, -1)
+        val mx = m.mirrorX()
+        assertTrue(mx.isDiagonalAnti)
+        assertEquals(1, mx.cellX2)
+        assertEquals(-1, mx.cellY2)
+
+        // Mirror Y flips `\` to `/` at (-1, +1)
+        val my = m.mirrorY()
+        assertTrue(my.isDiagonalAnti)
+        assertEquals(-1, my.cellX2)
+        assertEquals(1, my.cellY2)
+
+        // 180° rotation preserves `\` at (+1, +1)
+        val mb = m.mirrorBoth()
+        assertTrue(mb.isDiagonalMain)
+        assertEquals(1, mb.cellX2)
+        assertEquals(1, mb.cellY2)
+
+        // 90° CW rotation flips `\` to `/` at (+1, -1)
+        val r90 = m.rotateQuarterTurnsCw(1)
+        assertTrue(r90.isDiagonalAnti)
+        assertEquals(1, r90.cellX2)
+        assertEquals(-1, r90.cellY2)
+
+        // Verify mode cycle order
+        assertEquals(DiagonalGateMode.MAIN, DiagonalGateMode.NONE.next())
+        assertEquals(DiagonalGateMode.ANTI, DiagonalGateMode.MAIN.next())
+        assertEquals(DiagonalGateMode.BOTH, DiagonalGateMode.ANTI.next())
+        assertEquals(DiagonalGateMode.NONE, DiagonalGateMode.BOTH.next())
     }
 }
 

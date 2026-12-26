@@ -47,6 +47,7 @@ import com.example.engine.FloorScaleUnit
 import com.example.engine.FreehandMarkerStroke
 import com.example.engine.Gadapa3dGeometryType
 import com.example.engine.Gadapa3dViewMode
+import com.example.engine.DiagonalGateMode
 import com.example.engine.GateCoord
 import com.example.engine.GridFamily
 import com.example.engine.GridPoint
@@ -1724,20 +1725,120 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
         triggerViewModelHaptic: Boolean = false
     ): GateToggleFeedback {
         val geom = _geometry.value
+        val draw = _drawState.value
+        val currentGates = _activeDesign.value.openGates
+        val prevLoopCount = geom.loopCount
+
+        if (gateCoord.isDiagonal) {
+            val diagSites = geom.diagonalGateSites
+            val validDiagCoords = buildSet(diagSites.size * 2) {
+                for (ds in diagSites) {
+                    add(ds.mainCoord)
+                    add(ds.antiCoord)
+                }
+            }
+            if (gateCoord !in validDiagCoords) return GateToggleFeedback.NONE
+            val diagSite = diagSites.firstOrNull {
+                it.cellX2 == gateCoord.cellX2 && it.cellY2 == gateCoord.cellY2
+            } ?: return GateToggleFeedback.NONE
+
+            val updated = currentGates.toMutableMap()
+            val particleTargets = ArrayList<Pair<Float, Float>>()
+            val targetEnabled: Boolean
+
+            if (forceState == null) {
+                // Single tap on Red Dot cycles: Off -> Main (\) -> Anti (/) -> Cross (×) -> Off
+                val curMode = PrastaramEngine.getDiagonalGateMode(diagSite, currentGates)
+                val mainPartners = if (draw.mirrorEnabled) {
+                    PrastaramEngine.getSymmetricPartnerCoords(diagSite.mainCoord, validDiagCoords, draw.axisMode)
+                } else {
+                    listOf(diagSite.mainCoord)
+                }
+                val antiPartners = if (draw.mirrorEnabled) {
+                    PrastaramEngine.getSymmetricPartnerCoords(diagSite.antiCoord, validDiagCoords, draw.axisMode)
+                } else {
+                    listOf(diagSite.antiCoord)
+                }
+                val orbitsOverlap = antiPartners.any { it in mainPartners }
+                val nextMode = if (orbitsOverlap) {
+                    if (curMode == DiagonalGateMode.NONE) DiagonalGateMode.BOTH else DiagonalGateMode.NONE
+                } else {
+                    curMode.next()
+                }
+                val mainOn = nextMode == DiagonalGateMode.MAIN || nextMode == DiagonalGateMode.BOTH
+                val antiOn = nextMode == DiagonalGateMode.ANTI || nextMode == DiagonalGateMode.BOTH
+                targetEnabled = nextMode != DiagonalGateMode.NONE
+
+                for (p in mainPartners) updated[p] = mainOn
+                for (p in antiPartners) updated[p] = antiOn
+                val seenCenters = HashSet<Pair<Int, Int>>()
+                for (p in (mainPartners + antiPartners)) {
+                    if (seenCenters.add(p.cellX2 to p.cellY2)) {
+                        particleTargets.add(p.worldX to p.worldY)
+                    }
+                }
+            } else {
+                // Directional diagonal swipe between corner dots
+                val targets = if (draw.mirrorEnabled) {
+                    PrastaramEngine.getSymmetricPartnerCoords(gateCoord, validDiagCoords, draw.axisMode)
+                } else {
+                    listOf(gateCoord)
+                }
+                if (targets.all { PrastaramEngine.isGateOpen(it, currentGates) == forceState }) {
+                    return GateToggleFeedback.NONE
+                }
+                targetEnabled = forceState
+                val seenCenters = HashSet<Pair<Int, Int>>()
+                for (t in targets) {
+                    updated[t] = forceState
+                    if (seenCenters.add(t.cellX2 to t.cellY2)) {
+                        particleTargets.add(t.worldX to t.worldY)
+                    }
+                }
+            }
+
+            if (updated == currentGates) return GateToggleFeedback.NONE
+            commitDesign(_activeDesign.value.copy(openGates = updated), recordUndo = true)
+            val newLoopCount = _geometry.value.loopCount
+            val s = settings.value
+            val achievedSingleStroke = newLoopCount == 1 && prevLoopCount > 1 && _activeDesign.value.dots.size >= 4
+            val outcome = when {
+                achievedSingleStroke -> GateToggleFeedback.SIKKU_COMPLETED
+                targetEnabled -> GateToggleFeedback.CONNECTED
+                else -> GateToggleFeedback.DISCONNECTED
+            }
+            if (triggerViewModelHaptic) {
+                when (outcome) {
+                    GateToggleFeedback.SIKKU_COMPLETED -> KolamHaptics.sikkuComplete(null, getApplication(), s.hapticFeedbackEnabled)
+                    GateToggleFeedback.CONNECTED -> KolamHaptics.dotConnect(null, getApplication(), s.hapticFeedbackEnabled)
+                    GateToggleFeedback.DISCONNECTED -> KolamHaptics.dotDisconnect(null, getApplication(), s.hapticFeedbackEnabled)
+                    GateToggleFeedback.NONE -> Unit
+                }
+            }
+            if (spawnParticles && s.inkSplatterEffects) {
+                val burst = when (outcome) {
+                    GateToggleFeedback.SIKKU_COMPLETED -> SplatterBurstType.SIKKU_CELEBRATION
+                    GateToggleFeedback.CONNECTED -> SplatterBurstType.GATE_OPEN
+                    GateToggleFeedback.DISCONNECTED -> SplatterBurstType.GATE_CLOSE
+                    GateToggleFeedback.NONE -> SplatterBurstType.GATE_OPEN
+                }
+                addParticles(particleTargets, burst)
+            }
+            return outcome
+        }
+
         val siteByCoord = geom.gateSites.associateBy { it.coord }
         val validSet = siteByCoord.keys
         if (gateCoord !in validSet) {
             return GateToggleFeedback.NONE
         }
 
-        val draw = _drawState.value
         val rawTargets = if (draw.mirrorEnabled) {
             PrastaramEngine.getSymmetricPartnerCoords(gateCoord, validSet, draw.axisMode)
         } else {
             listOf(gateCoord)
         }
 
-        val currentGates = _activeDesign.value.openGates
         val currentOpen = PrastaramEngine.isGateOpen(gateCoord, currentGates)
         val targetState = forceState ?: !currentOpen
 
@@ -1777,7 +1878,6 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
             updated[t] = targetState
         }
 
-        val prevLoopCount = geom.loopCount
         commitDesign(_activeDesign.value.copy(openGates = updated), recordUndo = true)
         val newLoopCount = _geometry.value.loopCount
         val s = settings.value
@@ -2173,7 +2273,8 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
         val cur = _activeDesign.value
         val dotSet = dots.toHashSet()
         val newSites = PrastaramEngine.findGateSites(dots).map { it.coord }.toHashSet()
-        val preserved = cur.openGates.filterKeys { it in newSites }
+        val newDiagCoords = PrastaramEngine.findDiagonalGateSites(dots).flatMap { listOf(it.mainCoord, it.antiCoord) }.toHashSet()
+        val preserved = cur.openGates.filterKeys { it in newSites || it in newDiagCoords }
         val preservedHandles = cur.vertexOffsets.mapNotNull { (k, relOff) ->
             val owner = DotCoord(k.dotX2, k.dotY2)
             if (owner !in dotSet) {

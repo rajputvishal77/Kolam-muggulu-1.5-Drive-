@@ -14,38 +14,133 @@ data class DotCoord(val x2: Int, val y2: Int) {
 }
 
 /**
- * Exact integer coordinate for an internal diamond gate midpoint between two adjacent Pulli dots.
+ * Diagonal crossing state for a Red Dot cell-center gate inside a 2×2 square of Pulli dots.
+ *
+ * - [NONE]: no diagonal crossing (default closed red dot).
+ * - [MAIN]: `\` diagonal connecting top-left and bottom-right Pulli dots through the red dot.
+ * - [ANTI]: `/` diagonal connecting top-right and bottom-left Pulli dots through the red dot.
+ * - [BOTH]: `×` both diagonals crossing through the red dot.
+ */
+enum class DiagonalGateMode(val label: String) {
+    NONE("Off"),
+    MAIN("Main \\"),
+    ANTI("Anti /"),
+    BOTH("Cross ×");
+
+    fun next(): DiagonalGateMode = when (this) {
+        NONE -> MAIN
+        MAIN -> ANTI
+        ANTI -> BOTH
+        BOTH -> NONE
+    }
+}
+
+/**
+ * Exact integer coordinate for an internal diamond gate midpoint between two adjacent Pulli dots,
+ * or a Red Dot cell-center diagonal crossing gate inside a 2×2 square of Pulli dots.
  *
  * Orthogonal neighbors store 2x lattice midpoints (`x2, y2`, world = `x2/2, y2/2`).
- * Staggered (Idai Pulli) diagonal neighbors store 4x lattice midpoints biased by [STAGGERED_ORIGIN]
- * so they never collide with orthogonal gates while remaining 100% compatible with existing
+ * Staggered (Idai Pulli) diagonal neighbors store 4x lattice midpoints biased by [STAGGERED_ORIGIN].
+ * Diagonal cell-center gates store 2x lattice cell centers biased by [DIAGONAL_MAIN_ORIGIN] (`\`)
+ * or [DIAGONAL_ANTI_ORIGIN] (`/`) so all gate types remain 100% compatible with existing
  * integer `(x2, y2)` storage, Room DB, JSON, and cloud backups.
  */
 data class GateCoord(val x2: Int, val y2: Int) {
-    val isStaggered: Boolean get() = x2 >= STAGGERED_THRESHOLD && y2 >= STAGGERED_THRESHOLD
-    val rawX4: Int get() = if (isStaggered) x2 - STAGGERED_ORIGIN else x2 * 2
-    val rawY4: Int get() = if (isStaggered) y2 - STAGGERED_ORIGIN else y2 * 2
+    val isDiagonalAnti: Boolean get() = x2 >= DIAGONAL_ANTI_THRESHOLD && y2 >= DIAGONAL_ANTI_THRESHOLD
+    val isDiagonalMain: Boolean get() = !isDiagonalAnti && x2 >= DIAGONAL_MAIN_THRESHOLD && y2 >= DIAGONAL_MAIN_THRESHOLD
+    val isDiagonal: Boolean get() = isDiagonalMain || isDiagonalAnti
+    val isStaggered: Boolean get() = !isDiagonal && x2 >= STAGGERED_THRESHOLD && y2 >= STAGGERED_THRESHOLD
+
+    val cellX2: Int
+        get() = when {
+            isDiagonalAnti -> x2 - DIAGONAL_ANTI_ORIGIN
+            isDiagonalMain -> x2 - DIAGONAL_MAIN_ORIGIN
+            else -> x2
+        }
+    val cellY2: Int
+        get() = when {
+            isDiagonalAnti -> y2 - DIAGONAL_ANTI_ORIGIN
+            isDiagonalMain -> y2 - DIAGONAL_MAIN_ORIGIN
+            else -> y2
+        }
+
+    val rawX4: Int
+        get() = when {
+            isDiagonal -> cellX2 * 2
+            isStaggered -> x2 - STAGGERED_ORIGIN
+            else -> x2 * 2
+        }
+    val rawY4: Int
+        get() = when {
+            isDiagonal -> cellY2 * 2
+            isStaggered -> y2 - STAGGERED_ORIGIN
+            else -> y2 * 2
+        }
     val worldX: Float get() = rawX4 / 4f
     val worldY: Float get() = rawY4 / 4f
-    val defaultOpen: Boolean get() = !isStaggered
+    val defaultOpen: Boolean get() = !isStaggered && !isDiagonal
 
-    fun mirrorX(): GateCoord = if (isStaggered) staggered(-rawX4, rawY4) else GateCoord(-x2, y2)
-    fun mirrorY(): GateCoord = if (isStaggered) staggered(rawX4, -rawY4) else GateCoord(x2, -y2)
-    fun mirrorBoth(): GateCoord = if (isStaggered) staggered(-rawX4, -rawY4) else GateCoord(-x2, -y2)
-    fun swapXY(): GateCoord = if (isStaggered) staggered(rawY4, rawX4) else GateCoord(y2, x2)
+    private fun flippedDiagonal(nx2: Int, ny2: Int): GateCoord =
+        if (isDiagonalMain) diagonalAnti(nx2, ny2) else diagonalMain(nx2, ny2)
+
+    private fun sameDiagonal(nx2: Int, ny2: Int): GateCoord =
+        if (isDiagonalMain) diagonalMain(nx2, ny2) else diagonalAnti(nx2, ny2)
+
+    fun mirrorX(): GateCoord = when {
+        isDiagonal -> flippedDiagonal(-cellX2, cellY2)
+        isStaggered -> staggered(-rawX4, rawY4)
+        else -> GateCoord(-x2, y2)
+    }
+
+    fun mirrorY(): GateCoord = when {
+        isDiagonal -> flippedDiagonal(cellX2, -cellY2)
+        isStaggered -> staggered(rawX4, -rawY4)
+        else -> GateCoord(x2, -y2)
+    }
+
+    fun mirrorBoth(): GateCoord = when {
+        isDiagonal -> sameDiagonal(-cellX2, -cellY2)
+        isStaggered -> staggered(-rawX4, -rawY4)
+        else -> GateCoord(-x2, -y2)
+    }
+
+    fun swapXY(): GateCoord = when {
+        isDiagonal -> sameDiagonal(cellY2, cellX2)
+        isStaggered -> staggered(rawY4, rawX4)
+        else -> GateCoord(y2, x2)
+    }
+
     fun rotateQuarterTurnsCw(turns: Int): GateCoord = when (((turns % 4) + 4) % 4) {
-        1 -> if (isStaggered) staggered(-rawY4, rawX4) else GateCoord(-y2, x2)
+        1 -> when {
+            isDiagonal -> flippedDiagonal(-cellY2, cellX2)
+            isStaggered -> staggered(-rawY4, rawX4)
+            else -> GateCoord(-y2, x2)
+        }
         2 -> mirrorBoth()
-        3 -> if (isStaggered) staggered(rawY4, -rawX4) else GateCoord(y2, -x2)
+        3 -> when {
+            isDiagonal -> flippedDiagonal(cellY2, -cellX2)
+            isStaggered -> staggered(rawY4, -rawX4)
+            else -> GateCoord(y2, -x2)
+        }
         else -> this
     }
 
     companion object {
         const val STAGGERED_ORIGIN: Int = 1_000_000
+        const val DIAGONAL_MAIN_ORIGIN: Int = 2_000_000
+        const val DIAGONAL_ANTI_ORIGIN: Int = 3_000_000
         private const val STAGGERED_THRESHOLD: Int = 500_000
+        private const val DIAGONAL_MAIN_THRESHOLD: Int = 1_500_000
+        private const val DIAGONAL_ANTI_THRESHOLD: Int = 2_500_000
 
         fun staggered(x4: Int, y4: Int): GateCoord =
             GateCoord(STAGGERED_ORIGIN + x4, STAGGERED_ORIGIN + y4)
+
+        fun diagonalMain(cx2: Int, cy2: Int): GateCoord =
+            GateCoord(DIAGONAL_MAIN_ORIGIN + cx2, DIAGONAL_MAIN_ORIGIN + cy2)
+
+        fun diagonalAnti(cx2: Int, cy2: Int): GateCoord =
+            GateCoord(DIAGONAL_ANTI_ORIGIN + cx2, DIAGONAL_ANTI_ORIGIN + cy2)
     }
 }
 
@@ -57,6 +152,23 @@ data class GateSite(
     val isStaggered: Boolean = false,
     val isRowStaggered: Boolean = false // true if dotA (ax2, ay2) connects to dotB (ax2 ± 1, ay2 + 2)
 )
+
+/**
+ * A Red Dot diagonal cross gate located at the center `(cellX2, cellY2)` of a 2×2 square of Pulli dots.
+ */
+data class DiagonalGateSite(
+    val cellX2: Int,
+    val cellY2: Int,
+    val topLeft: DotCoord,
+    val topRight: DotCoord,
+    val bottomLeft: DotCoord,
+    val bottomRight: DotCoord
+) {
+    val mainCoord: GateCoord get() = GateCoord.diagonalMain(cellX2, cellY2)
+    val antiCoord: GateCoord get() = GateCoord.diagonalAnti(cellX2, cellY2)
+    val worldX: Float get() = cellX2 / 2f
+    val worldY: Float get() = cellY2 / 2f
+}
 
 data class GridPoint(val x: Float, val y: Float)
 
@@ -415,7 +527,8 @@ data class KolamGeometry(
     val maxY: Float,
     val loopHandles: List<LoopHandleInfo> = emptyList(),
     val markerStrokeMetrics: List<SampledMarkerStroke> = emptyList(),
-    val markerTotalLength: Float = 0f
+    val markerTotalLength: Float = 0f,
+    val diagonalGateSites: List<DiagonalGateSite> = emptyList()
 ) {
     val combinedDrawLength: Float
         get() = totalLength + markerTotalLength

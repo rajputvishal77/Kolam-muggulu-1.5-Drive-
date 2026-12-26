@@ -65,6 +65,8 @@ import com.example.engine.DotShape
 import com.example.engine.DrawAxisMode
 import com.example.engine.DrawCanvasTool
 import com.example.engine.FloorAlignmentMode
+import com.example.engine.DiagonalGateMode
+import com.example.engine.DiagonalGateSite
 import com.example.engine.GateCoord
 import com.example.engine.GridPoint
 import com.example.engine.KolamColorMode
@@ -653,6 +655,7 @@ fun KolamStageCanvas(
                             var isWeaveDragActive = false
                             var dragTargetGateState: Boolean? = null
                             var staggeredDragTargetState: Boolean? = null
+                            var diagonalDragTargetState: Boolean? = null
                             var lastTouchedGate: GateCoord? = null
                             var lastAnchorDot: DotCoord? = null
                             var hasDraggedSignificantly = false
@@ -685,7 +688,13 @@ fun KolamStageCanvas(
                                 !isSingleFingerPan &&
                                 !latestDesign.hideAutoWeave
                             ) {
-                                findNearestGate(downWx, downWy, latestGeometry.gateSites, maxDistGrid = 0.48f)
+                                findNearestGate(
+                                    downWx,
+                                    downWy,
+                                    latestGeometry.gateSites,
+                                    maxDistGrid = 0.48f,
+                                    diagonalSites = latestGeometry.diagonalGateSites
+                                )
                             } else {
                                 null
                             }
@@ -757,7 +766,13 @@ fun KolamStageCanvas(
                                     null
                                 }
                                 val nearGate = if (!isAnyMarkerMode && !isDotEditActive && activeHandle == null) {
-                                    findNearestGate(wx, wy, latestGeometry.gateSites, maxDistGrid = 0.44f)
+                                    findNearestGate(
+                                        wx,
+                                        wy,
+                                        latestGeometry.gateSites,
+                                        maxDistGrid = 0.44f,
+                                        diagonalSites = latestGeometry.diagonalGateSites
+                                    )
                                 } else {
                                     null
                                 }
@@ -775,18 +790,28 @@ fun KolamStageCanvas(
                                 latestOnPointerAlign?.invoke(axis)
                             }
 
-                            fun interactGateIfNeeded(gate: GateCoord) {
+                            fun interactGateIfNeeded(gate: GateCoord, isTap: Boolean = false) {
                                 if (gate == lastTouchedGate) return
-                                val targetState = if (gate.isStaggered) {
-                                    if (staggeredDragTargetState == null) {
-                                        staggeredDragTargetState = !PrastaramEngine.isGateOpen(gate, latestDesign.openGates)
+                                val targetState = when {
+                                    gate.isDiagonal && isTap -> null
+                                    gate.isDiagonal -> {
+                                        if (diagonalDragTargetState == null) {
+                                            diagonalDragTargetState = !PrastaramEngine.isGateOpen(gate, latestDesign.openGates)
+                                        }
+                                        diagonalDragTargetState
                                     }
-                                    staggeredDragTargetState
-                                } else {
-                                    if (dragTargetGateState == null) {
-                                        dragTargetGateState = !PrastaramEngine.isGateOpen(gate, latestDesign.openGates)
+                                    gate.isStaggered -> {
+                                        if (staggeredDragTargetState == null) {
+                                            staggeredDragTargetState = !PrastaramEngine.isGateOpen(gate, latestDesign.openGates)
+                                        }
+                                        staggeredDragTargetState
                                     }
-                                    dragTargetGateState
+                                    else -> {
+                                        if (dragTargetGateState == null) {
+                                            dragTargetGateState = !PrastaramEngine.isGateOpen(gate, latestDesign.openGates)
+                                        }
+                                        dragTargetGateState
+                                    }
                                 }
                                 lastTouchedGate = gate
                                 val feedback = latestOnGateInteract?.invoke(gate, targetState)
@@ -857,7 +882,7 @@ fun KolamStageCanvas(
                                                 }
                                                 latestOnDotTap?.invoke(DotCoord(rx2, ry2))
                                             } else if (!latestPanMode && initialGate != null) {
-                                                interactGateIfNeeded(initialGate)
+                                                interactGateIfNeeded(initialGate, isTap = true)
                                             } else {
                                                 // Double-tap on empty background smoothly resets zoom & pan to 100%
                                                 val now = System.currentTimeMillis()
@@ -1014,8 +1039,8 @@ fun KolamStageCanvas(
                                                     latestOnDrawGestureStart?.invoke()
                                                     drawAutoCollapsedThisGesture = true
                                                 }
-                                                // Commit the starting gate first if finger began on one
-                                                if (initialGate != null) {
+                                                // Commit the starting gate first if finger began on one (skip diagonal until tap or dot-to-dot swipe)
+                                                if (initialGate != null && !initialGate.isDiagonal) {
                                                     interactGateIfNeeded(initialGate)
                                                 }
                                             }
@@ -1048,8 +1073,10 @@ fun KolamStageCanvas(
                                                     if (nearDot != null && nearDot != lastAnchorDot) {
                                                         val prevDot = lastAnchorDot
                                                         if (prevDot != null) {
-                                                            val dx2 = abs(prevDot.x2 - nearDot.x2)
-                                                            val dy2 = abs(prevDot.y2 - nearDot.y2)
+                                                            val sdx = nearDot.x2 - prevDot.x2
+                                                            val sdy = nearDot.y2 - prevDot.y2
+                                                            val dx2 = abs(sdx)
+                                                            val dy2 = abs(sdy)
                                                             when {
                                                                 dx2 + dy2 == 2 -> {
                                                                     val bridgeGate = GateCoord(
@@ -1064,6 +1091,16 @@ fun KolamStageCanvas(
                                                                         y4 = prevDot.y2 + nearDot.y2
                                                                     )
                                                                     interactGateIfNeeded(bridgeGate)
+                                                                }
+                                                                dx2 == 2 && dy2 == 2 -> {
+                                                                    val cx2 = (prevDot.x2 + nearDot.x2) / 2
+                                                                    val cy2 = (prevDot.y2 + nearDot.y2) / 2
+                                                                    val diagGate = if (sdx * sdy > 0) {
+                                                                        GateCoord.diagonalMain(cx2, cy2)
+                                                                    } else {
+                                                                        GateCoord.diagonalAnti(cx2, cy2)
+                                                                    }
+                                                                    interactGateIfNeeded(diagGate)
                                                                 }
                                                             }
                                                         }
@@ -1170,7 +1207,8 @@ fun KolamStageCanvas(
                     }
                 }
 
-            val hoveredGateState = pointerState.hoveredGate?.let { g ->
+            val hoveredGate = pointerState.hoveredGate
+            val hoveredGateState = hoveredGate?.let { g ->
                 PrastaramEngine.isGateOpen(g, design.openGates)
             }
             val borderCol = when {
@@ -1178,6 +1216,7 @@ fun KolamStageCanvas(
                 liveMarkerSnapClosed -> EmeraldAligned
                 pointerState.activeHandleKey != null -> StatusSafe
                 settings.symmetryGuides && pointerState.alignedAxisLabel != null -> EmeraldAligned
+                hoveredGate?.isDiagonal == true -> Color(0xFFEF4444)
                 hoveredGateState == false -> accentPrimary
                 hoveredGateState == true -> Color(0xFF0284C7)
                 else -> accentPrimary
@@ -1695,6 +1734,112 @@ private fun DrawScope.drawKolamStageContent(
                         strokeWidth = 2.8f,
                         cap = StrokeCap.Round
                     )
+                }
+            }
+        }
+    }
+
+    // 5b. Red Dot Cell-Center Diagonal Crossing Gates (connects \ , / , or × across 2×2 Pulli squares)
+    if (!isLearnMode && settings.showGates && activeTool == DrawCanvasTool.WEAVE && !design.hideAutoWeave && geometry.diagonalGateSites.isNotEmpty()) {
+        val validDiagSet = buildSet(geometry.diagonalGateSites.size * 2) {
+            for (ds in geometry.diagonalGateSites) {
+                add(ds.mainCoord)
+                add(ds.antiCoord)
+            }
+        }
+        val hoveredDiagCells = if (pointerState.hoveredGate?.isDiagonal == true) {
+            val hg = pointerState.hoveredGate
+            val partners = if (mirrorEnabled) {
+                PrastaramEngine.getSymmetricPartnerCoords(hg, validDiagSet, axisMode)
+            } else {
+                listOf(hg)
+            }
+            partners.map { it.cellX2 to it.cellY2 }.toSet()
+        } else {
+            emptySet()
+        }
+
+        val redDotBase = Color(0xFFEF4444)
+        val redDotDeep = Color(0xFFDC2626)
+        val dotGateRadius = (effectiveScale * 0.115f).coerceIn(4.8.dp.toPx(), 10.5.dp.toPx())
+        val activeBadgeRadius = (effectiveScale * 0.145f).coerceIn(6.0.dp.toPx(), 12.5.dp.toPx())
+        val haloColor = if (isDarkTheme) Color.Black.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.85f)
+
+        for (ds in geometry.diagonalGateSites) {
+            val mode = PrastaramEngine.getDiagonalGateMode(ds, design.openGates)
+            val isHighlighted = (ds.cellX2 to ds.cellY2) in hoveredDiagCells
+            val pt = toScreen(ds.worldX, ds.worldY)
+
+            if (isHighlighted) {
+                drawCircle(
+                    color = EmeraldAligned.copy(alpha = 0.24f),
+                    radius = activeBadgeRadius * 1.72f,
+                    center = pt
+                )
+                drawCircle(
+                    color = EmeraldAligned,
+                    radius = activeBadgeRadius * 1.18f,
+                    center = pt,
+                    style = Stroke(width = 2.4f)
+                )
+            }
+
+            if (mode == DiagonalGateMode.NONE) {
+                // Crisp subtle Red Dot gate ready to tap or swipe diagonally across
+                drawCircle(
+                    color = redDotBase.copy(alpha = if (isDarkTheme) 0.18f else 0.16f),
+                    radius = dotGateRadius * 1.48f,
+                    center = pt
+                )
+                drawCircle(
+                    color = haloColor,
+                    radius = dotGateRadius * 0.96f,
+                    center = pt
+                )
+                drawCircle(
+                    color = if (isHighlighted) redDotDeep else redDotBase,
+                    radius = dotGateRadius * 0.72f,
+                    center = pt
+                )
+            } else {
+                // Active Red Dot diagonal cross gate badge with crisp \, /, or × icon
+                drawCircle(
+                    color = redDotBase.copy(alpha = 0.24f),
+                    radius = activeBadgeRadius * 1.38f,
+                    center = pt
+                )
+                drawCircle(
+                    color = redDotDeep,
+                    radius = activeBadgeRadius,
+                    center = pt
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.90f),
+                    radius = activeBadgeRadius,
+                    center = pt,
+                    style = Stroke(width = 1.6f)
+                )
+                val cHalf = activeBadgeRadius * 0.56f
+                val crossStroke = max(2.0f, activeBadgeRadius * 0.22f)
+                rotate(degrees = design.rotationDegrees, pivot = pt) {
+                    if (mode == DiagonalGateMode.MAIN || mode == DiagonalGateMode.BOTH) {
+                        drawLine(
+                            color = Color.White,
+                            start = Offset(pt.x - cHalf, pt.y - cHalf),
+                            end = Offset(pt.x + cHalf, pt.y + cHalf),
+                            strokeWidth = crossStroke,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                    if (mode == DiagonalGateMode.ANTI || mode == DiagonalGateMode.BOTH) {
+                        drawLine(
+                            color = Color.White,
+                            start = Offset(pt.x + cHalf, pt.y - cHalf),
+                            end = Offset(pt.x - cHalf, pt.y + cHalf),
+                            strokeWidth = crossStroke,
+                            cap = StrokeCap.Round
+                        )
+                    }
                 }
             }
         }
@@ -3221,7 +3366,8 @@ private fun findNearestGate(
     wx: Float,
     wy: Float,
     sites: List<com.example.engine.GateSite>,
-    maxDistGrid: Float
+    maxDistGrid: Float,
+    diagonalSites: List<DiagonalGateSite> = emptyList()
 ): GateCoord? {
     var bestOrtho: GateCoord? = null
     var bestOrthoDist = maxDistGrid
@@ -3241,7 +3387,17 @@ private fun findNearestGate(
             }
         }
     }
+    var bestDiag: GateCoord? = null
+    var bestDiagDist = minOf(maxDistGrid, 0.34f)
+    for (ds in diagonalSites) {
+        val d = hypot(wx - ds.worldX, wy - ds.worldY)
+        if (d < bestDiagDist) {
+            bestDiagDist = d
+            bestDiag = ds.mainCoord
+        }
+    }
     return when {
+        bestDiag != null && bestDiagDist < bestOrthoDist && bestDiagDist < bestStaggeredDist -> bestDiag
         bestOrtho == null -> bestStaggered
         bestStaggered != null && bestStaggeredDist < 0.24f && bestStaggeredDist < bestOrthoDist -> bestStaggered
         else -> bestOrtho
