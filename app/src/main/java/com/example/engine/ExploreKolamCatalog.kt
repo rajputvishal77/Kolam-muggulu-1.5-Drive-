@@ -609,6 +609,42 @@ object ExploreKolamCatalog {
             )
         }
 
+        // 18. Red Dot Lotus Cross (2-4-6-8-8-6-4-2 · Center ✕ Diagonal Cross)
+        run {
+            val dots = PrastaramEngine.dotsFromRows(listOf(2, 4, 6, 8, 8, 6, 4, 2))
+            val gates = PrastaramEngine.findGateSites(dots).associate { it.coord to true }.toMutableMap()
+            // Isolate the center 2×2 flower ring so the 4-petal Red Dot ✕ lotus stands out cleanly
+            val centerRingGates = listOf(
+                GateCoord(-1, -2), GateCoord(1, -2),
+                GateCoord(-1, 2), GateCoord(1, 2),
+                GateCoord(-2, -1), GateCoord(-2, 1),
+                GateCoord(2, -1), GateCoord(2, 1)
+            )
+            for (g in centerRingGates) {
+                if (g in gates) gates[g] = false
+            }
+            gates[GateCoord.diagBackslash(0, 0)] = true
+            gates[GateCoord.diagSlash(0, 0)] = true
+            addPattern(
+                id = "explore_red_dot_lotus_cross",
+                title = "Red Dot Lotus Cross",
+                subtitle = "2-4-6-8-8-6-4-2 · Center ✕ Petal Weave",
+                category = ExploreCategory.KOLAM,
+                complexityLabel = "Featured",
+                cardAccentColor = Color(0xFF5A1F1F),
+                isFeatured = true,
+                isNewAndComplex = true,
+                family = GridFamily.ROW_SEQUENCE,
+                formula = "2-4-6-8-8-6-4-2",
+                rowSequenceText = "2-4-6-8-8-6-4-2",
+                dots = dots,
+                gates = gates,
+                curvature = 0.90f,
+                strokeWidth = 3.2f,
+                brushColorHex = "#F8FAFC"
+            )
+        }
+
         return entries
     }
 }

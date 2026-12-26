@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.Grid4x4
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.TouchApp
@@ -63,6 +64,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -465,11 +467,13 @@ fun CustomizeDotsSheet(
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState())
                             ) {
-                                SheetChip(
-                                    label = "1-Stroke",
-                                    active = true,
-                                    onClick = { viewModel.applySingleStrokeSikku(searchSymmetry) }
-                                )
+                                (1..4).forEach { strokeTarget ->
+                                    SheetChip(
+                                        label = "$strokeTarget-Stroke",
+                                        active = geometry.loopCount == strokeTarget && design.dots.size >= 4,
+                                        onClick = { viewModel.applyStrokeSikku(strokeTarget, searchSymmetry) }
+                                    )
+                                }
                                 SheetChip(
                                     label = "#1 Open",
                                     active = false,
@@ -480,6 +484,78 @@ fun CustomizeDotsSheet(
                                     active = false,
                                     onClick = { viewModel.applyRandomGates(searchSymmetry) }
                                 )
+                            }
+
+                            // Previous Generated Sikku History (1-stroke, 2-stroke, 3-stroke, 4-stroke+)
+                            val sikkuHistory by viewModel.sikkuHistory.collectAsStateWithLifecycle()
+                            AnimatedVisibility(
+                                visible = sikkuHistory.isNotEmpty(),
+                                enter = M3Motion.panelEnter(motionScheme, Alignment.Top),
+                                exit = M3Motion.panelExit(motionScheme, Alignment.Top)
+                            ) {
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainer),
+                                    shape = RoundedCornerShape(20.dp),
+                                    border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("customize_sikku_history_card")
+                                ) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.History,
+                                                    contentDescription = null,
+                                                    tint = scheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = "Previous Generated Sikku (${sikkuHistory.size})",
+                                                    style = MaterialTheme.typography.titleSmallEmphasized,
+                                                    color = scheme.onSurface
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = { viewModel.clearSikkuHistory() },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                                modifier = Modifier.testTag("customize_sikku_history_clear")
+                                            ) {
+                                                Text("Clear", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState())
+                                        ) {
+                                            sikkuHistory.forEach { item ->
+                                                val isCurrent = design.dots == item.dots && design.openGates == item.openGates
+                                                val label = if (item.formula == design.formula) {
+                                                    "${item.loops}-stroke Sikku (${item.symmetry.label})"
+                                                } else {
+                                                    "${item.loops}-stroke Sikku · ${item.formula}"
+                                                }
+                                                SheetChip(
+                                                    label = label,
+                                                    active = isCurrent,
+                                                    onClick = { viewModel.restoreGeneratedSikku(item) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
                             // Collapsible Pattern Solver
@@ -533,7 +609,7 @@ fun CustomizeDotsSheet(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 modifier = Modifier.horizontalScroll(rememberScrollState())
                                             ) {
-                                                listOf(1, 2, 3, 4).forEach { count ->
+                                                listOf(1, 2, 3, 4, 5, 6).forEach { count ->
                                                     SheetChip(
                                                         label = "$count Loop${if (count == 1) "" else "s"}",
                                                         active = searchTargetLoops == count,

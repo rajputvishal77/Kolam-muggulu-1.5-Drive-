@@ -17,35 +17,115 @@ data class DotCoord(val x2: Int, val y2: Int) {
  * Exact integer coordinate for an internal diamond gate midpoint between two adjacent Pulli dots.
  *
  * Orthogonal neighbors store 2x lattice midpoints (`x2, y2`, world = `x2/2, y2/2`).
- * Staggered (Idai Pulli) diagonal neighbors store 4x lattice midpoints biased by [STAGGERED_ORIGIN]
- * so they never collide with orthogonal gates while remaining 100% compatible with existing
- * integer `(x2, y2)` storage, Room DB, JSON, and cloud backups.
+ * Staggered (Idai Pulli) diagonal neighbors store 4x lattice midpoints biased by [STAGGERED_ORIGIN].
+ * 2×2-cell center diagonal cross gates ("Red Dot" gates) store 2x center midpoints biased by
+ * [DIAG_BACKSLASH_ORIGIN] (`\`: TL↔BR) and [DIAG_SLASH_ORIGIN] (`/`: TR↔BL) so they never collide
+ * with orthogonal or staggered gates while remaining 100% compatible with existing integer `(x2, y2)`
+ * storage, Room DB, JSON, and Google Drive backups.
  */
 data class GateCoord(val x2: Int, val y2: Int) {
-    val isStaggered: Boolean get() = x2 >= STAGGERED_THRESHOLD && y2 >= STAGGERED_THRESHOLD
-    val rawX4: Int get() = if (isStaggered) x2 - STAGGERED_ORIGIN else x2 * 2
-    val rawY4: Int get() = if (isStaggered) y2 - STAGGERED_ORIGIN else y2 * 2
+    val isStaggered: Boolean
+        get() = x2 in STAGGERED_MIN until DIAG_BACKSLASH_MIN && y2 in STAGGERED_MIN until DIAG_BACKSLASH_MIN
+    val isDiagBackslash: Boolean
+        get() = x2 in DIAG_BACKSLASH_MIN until DIAG_SLASH_MIN && y2 in DIAG_BACKSLASH_MIN until DIAG_SLASH_MIN
+    val isDiagSlash: Boolean
+        get() = x2 >= DIAG_SLASH_MIN && y2 >= DIAG_SLASH_MIN
+    val isDiagonalCross: Boolean
+        get() = isDiagBackslash || isDiagSlash
+
+    val rawX2: Int
+        get() = when {
+            isDiagSlash -> x2 - DIAG_SLASH_ORIGIN
+            isDiagBackslash -> x2 - DIAG_BACKSLASH_ORIGIN
+            else -> x2
+        }
+    val rawY2: Int
+        get() = when {
+            isDiagSlash -> y2 - DIAG_SLASH_ORIGIN
+            isDiagBackslash -> y2 - DIAG_BACKSLASH_ORIGIN
+            else -> y2
+        }
+
+    val rawX4: Int
+        get() = when {
+            isStaggered -> x2 - STAGGERED_ORIGIN
+            isDiagonalCross -> rawX2 * 2
+            else -> x2 * 2
+        }
+    val rawY4: Int
+        get() = when {
+            isStaggered -> y2 - STAGGERED_ORIGIN
+            isDiagonalCross -> rawY2 * 2
+            else -> y2 * 2
+        }
+
     val worldX: Float get() = rawX4 / 4f
     val worldY: Float get() = rawY4 / 4f
-    val defaultOpen: Boolean get() = !isStaggered
+    val defaultOpen: Boolean get() = !isStaggered && !isDiagonalCross
 
-    fun mirrorX(): GateCoord = if (isStaggered) staggered(-rawX4, rawY4) else GateCoord(-x2, y2)
-    fun mirrorY(): GateCoord = if (isStaggered) staggered(rawX4, -rawY4) else GateCoord(x2, -y2)
-    fun mirrorBoth(): GateCoord = if (isStaggered) staggered(-rawX4, -rawY4) else GateCoord(-x2, -y2)
-    fun swapXY(): GateCoord = if (isStaggered) staggered(rawY4, rawX4) else GateCoord(y2, x2)
+    fun mirrorX(): GateCoord = when {
+        isDiagBackslash -> diagSlash(-rawX2, rawY2)
+        isDiagSlash -> diagBackslash(-rawX2, rawY2)
+        isStaggered -> staggered(-rawX4, rawY4)
+        else -> GateCoord(-x2, y2)
+    }
+
+    fun mirrorY(): GateCoord = when {
+        isDiagBackslash -> diagSlash(rawX2, -rawY2)
+        isDiagSlash -> diagBackslash(rawX2, -rawY2)
+        isStaggered -> staggered(rawX4, -rawY4)
+        else -> GateCoord(x2, -y2)
+    }
+
+    fun mirrorBoth(): GateCoord = when {
+        isDiagBackslash -> diagBackslash(-rawX2, -rawY2)
+        isDiagSlash -> diagSlash(-rawX2, -rawY2)
+        isStaggered -> staggered(-rawX4, -rawY4)
+        else -> GateCoord(-x2, -y2)
+    }
+
+    fun swapXY(): GateCoord = when {
+        isDiagBackslash -> diagBackslash(rawY2, rawX2)
+        isDiagSlash -> diagSlash(rawY2, rawX2)
+        isStaggered -> staggered(rawY4, rawX4)
+        else -> GateCoord(y2, x2)
+    }
+
     fun rotateQuarterTurnsCw(turns: Int): GateCoord = when (((turns % 4) + 4) % 4) {
-        1 -> if (isStaggered) staggered(-rawY4, rawX4) else GateCoord(-y2, x2)
+        1 -> when {
+            isDiagBackslash -> diagSlash(-rawY2, rawX2)
+            isDiagSlash -> diagBackslash(-rawY2, rawX2)
+            isStaggered -> staggered(-rawY4, rawX4)
+            else -> GateCoord(-y2, x2)
+        }
         2 -> mirrorBoth()
-        3 -> if (isStaggered) staggered(rawY4, -rawX4) else GateCoord(y2, -x2)
+        3 -> when {
+            isDiagBackslash -> diagSlash(rawY2, -rawX2)
+            isDiagSlash -> diagBackslash(rawY2, -rawX2)
+            isStaggered -> staggered(rawY4, -rawX4)
+            else -> GateCoord(y2, -x2)
+        }
         else -> this
     }
 
     companion object {
         const val STAGGERED_ORIGIN: Int = 1_000_000
-        private const val STAGGERED_THRESHOLD: Int = 500_000
+        const val DIAG_BACKSLASH_ORIGIN: Int = 2_000_000
+        const val DIAG_SLASH_ORIGIN: Int = 3_000_000
+        private const val STAGGERED_MIN: Int = 500_000
+        private const val DIAG_BACKSLASH_MIN: Int = 1_500_000
+        private const val DIAG_SLASH_MIN: Int = 2_500_000
 
         fun staggered(x4: Int, y4: Int): GateCoord =
             GateCoord(STAGGERED_ORIGIN + x4, STAGGERED_ORIGIN + y4)
+
+        /** Diagonal cross gate connecting TL↔BR (`\`) across a 2×2 square centered at `(cx2, cy2)`. */
+        fun diagBackslash(cx2: Int, cy2: Int): GateCoord =
+            GateCoord(DIAG_BACKSLASH_ORIGIN + cx2, DIAG_BACKSLASH_ORIGIN + cy2)
+
+        /** Diagonal cross gate connecting TR↔BL (`/`) across a 2×2 square centered at `(cx2, cy2)`. */
+        fun diagSlash(cx2: Int, cy2: Int): GateCoord =
+            GateCoord(DIAG_SLASH_ORIGIN + cx2, DIAG_SLASH_ORIGIN + cy2)
     }
 }
 
@@ -55,7 +135,8 @@ data class GateSite(
     val dotB: DotCoord,
     val isHorizontalNeighbors: Boolean, // true if dotA and dotB differ horizontally (vertical wall)
     val isStaggered: Boolean = false,
-    val isRowStaggered: Boolean = false // true if dotA (ax2, ay2) connects to dotB (ax2 ± 1, ay2 + 2)
+    val isRowStaggered: Boolean = false, // true if dotA (ax2, ay2) connects to dotB (ax2 ± 1, ay2 + 2)
+    val isDiagonalCross: Boolean = false
 )
 
 data class GridPoint(val x: Float, val y: Float)
@@ -415,7 +496,8 @@ data class KolamGeometry(
     val maxY: Float,
     val loopHandles: List<LoopHandleInfo> = emptyList(),
     val markerStrokeMetrics: List<SampledMarkerStroke> = emptyList(),
-    val markerTotalLength: Float = 0f
+    val markerTotalLength: Float = 0f,
+    val diagCrossCenters: List<DotCoord> = emptyList()
 ) {
     val combinedDrawLength: Float
         get() = totalLength + markerTotalLength

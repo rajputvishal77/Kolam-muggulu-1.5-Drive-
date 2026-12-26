@@ -135,6 +135,23 @@ data class SplatterParticle(
     val lifetimeMs: Long = burstType.lifetimeMs
 )
 
+data class GeneratedSikkuHistoryItem(
+    val id: Long,
+    val loops: Int,
+    val symmetry: SymmetryClass,
+    val formula: String,
+    val family: GridFamily,
+    val squareRows: Int,
+    val squareCols: Int,
+    val diamondPeak: Int,
+    val rowSequenceText: String,
+    val dots: List<DotCoord>,
+    val openGates: Map<GateCoord, Boolean>,
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    val label: String get() = "$loops-stroke Sikku"
+}
+
 enum class LearnDotCountMode(val label: String, val shortLabel: String) {
     OFF("Count Dots", "Dots"),
     ROWS("Rows", "Rows"),
@@ -345,6 +362,10 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _drawState = MutableStateFlow(DrawUiState())
     val drawState: StateFlow<DrawUiState> = _drawState.asStateFlow()
+
+    private val _sikkuHistory = MutableStateFlow<List<GeneratedSikkuHistoryItem>>(emptyList())
+    val sikkuHistory: StateFlow<List<GeneratedSikkuHistoryItem>> = _sikkuHistory.asStateFlow()
+    private var sikkuHistoryCounter = 0L
 
     private val _arState = MutableStateFlow(
         ArUiState(
@@ -1725,7 +1746,17 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
     ): GateToggleFeedback {
         val geom = _geometry.value
         val siteByCoord = geom.gateSites.associateBy { it.coord }
-        val validSet = siteByCoord.keys
+        val validDiagSet = if (geom.diagCrossCenters.isEmpty()) {
+            emptySet()
+        } else {
+            buildSet(geom.diagCrossCenters.size * 2) {
+                for (c in geom.diagCrossCenters) {
+                    add(GateCoord.diagBackslash(c.x2, c.y2))
+                    add(GateCoord.diagSlash(c.x2, c.y2))
+                }
+            }
+        }
+        val validSet = if (gateCoord.isDiagonalCross) validDiagSet else siteByCoord.keys
         if (gateCoord !in validSet) {
             return GateToggleFeedback.NONE
         }
@@ -1803,6 +1834,96 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
                 GateToggleFeedback.NONE -> SplatterBurstType.GATE_OPEN
             }
             addParticles(targets.map { it.worldX to it.worldY }, burst)
+        }
+        return outcome
+    }
+
+    /**
+     * Cycles a 2×2-cell "Red Dot" diagonal cross gate through:
+     * `OFF -> \ (TL↔BR) -> / (TR↔BL) -> ✕ (Both) -> OFF`, respecting Mirror symmetry.
+     */
+    fun cycleDiagCrossAt(centerCoord: DotCoord): GateToggleFeedback {
+        val geom = _geometry.value
+        if (centerCoord !in geom.diagCrossCenters) return GateToggleFeedback.NONE
+
+        val bs = GateCoord.diagBackslash(centerCoord.x2, centerCoord.y2)
+        val sl = GateCoord.diagSlash(centerCoord.x2, centerCoord.y2)
+        val currentGates = _activeDesign.value.openGates
+        val bsOpen = PrastaramEngine.isGateOpen(bs, currentGates)
+        val slOpen = PrastaramEngine.isGateOpen(sl, currentGates)
+
+        val validDiagSet = buildSet(geom.diagCrossCenters.size * 2) {
+            for (c in geom.diagCrossCenters) {
+                add(GateCoord.diagBackslash(c.x2, c.y2))
+                add(GateCoord.diagSlash(c.x2, c.y2))
+            }
+        }
+        val draw = _drawState.value
+        val bsTargets = if (draw.mirrorEnabled) {
+            PrastaramEngine.getSymmetricPartnerCoords(bs, validDiagSet, draw.axisMode)
+        } else {
+            listOf(bs)
+        }
+        val slTargets = if (draw.mirrorEnabled) {
+            PrastaramEngine.getSymmetricPartnerCoords(sl, validDiagSet, draw.axisMode)
+        } else {
+            listOf(sl)
+        }
+        val overlapping = bsTargets.any { it in slTargets }
+
+        val updated = currentGates.toMutableMap()
+        val anyTurnedOn: Boolean
+        val affectedCenters = HashSet<Pair<Float, Float>>()
+
+        if (overlapping) {
+            val nextOpen = !(bsOpen && slOpen)
+            anyTurnedOn = nextOpen
+            for (g in (bsTargets + slTargets).distinct()) {
+                updated[g] = nextOpen
+                affectedCenters.add(g.worldX to g.worldY)
+            }
+        } else {
+            val (nextBs, nextSl) = when {
+                !bsOpen && !slOpen -> true to false
+                bsOpen && !slOpen -> false to true
+                !bsOpen && slOpen -> true to true
+                else -> false to false
+            }
+            anyTurnedOn = nextBs || nextSl
+            for (g in bsTargets) {
+                updated[g] = nextBs
+                affectedCenters.add(g.worldX to g.worldY)
+            }
+            for (g in slTargets) {
+                updated[g] = nextSl
+                affectedCenters.add(g.worldX to g.worldY)
+            }
+        }
+
+        val prevLoopCount = geom.loopCount
+        commitDesign(_activeDesign.value.copy(openGates = updated), recordUndo = true)
+        val newLoopCount = _geometry.value.loopCount
+        val s = settings.value
+        val achievedSingleStroke = newLoopCount == 1 && prevLoopCount > 1 && _activeDesign.value.dots.size >= 4
+        val outcome = when {
+            achievedSingleStroke -> GateToggleFeedback.SIKKU_COMPLETED
+            anyTurnedOn -> GateToggleFeedback.CONNECTED
+            else -> GateToggleFeedback.DISCONNECTED
+        }
+        when (outcome) {
+            GateToggleFeedback.SIKKU_COMPLETED -> KolamHaptics.sikkuComplete(null, getApplication(), s.hapticFeedbackEnabled)
+            GateToggleFeedback.CONNECTED -> KolamHaptics.dotConnect(null, getApplication(), s.hapticFeedbackEnabled)
+            GateToggleFeedback.DISCONNECTED -> KolamHaptics.dotDisconnect(null, getApplication(), s.hapticFeedbackEnabled)
+            GateToggleFeedback.NONE -> Unit
+        }
+        if (s.inkSplatterEffects) {
+            val burst = when (outcome) {
+                GateToggleFeedback.SIKKU_COMPLETED -> SplatterBurstType.SIKKU_CELEBRATION
+                GateToggleFeedback.CONNECTED -> SplatterBurstType.GATE_OPEN
+                GateToggleFeedback.DISCONNECTED -> SplatterBurstType.GATE_CLOSE
+                GateToggleFeedback.NONE -> SplatterBurstType.GATE_OPEN
+            }
+            addParticles(affectedCenters.toList(), burst)
         }
         return outcome
     }
@@ -2021,23 +2142,109 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun applySingleStrokeSikku(symmetry: SymmetryClass = SymmetryClass.D4) {
+    private fun recordGeneratedSikku(
+        design: KolamDesign,
+        loops: Int,
+        symmetry: SymmetryClass
+    ) {
+        if (loops <= 0 || design.dots.isEmpty() || design.openGates.isEmpty()) return
+        val existing = _sikkuHistory.value
+        val duplicateIndex = existing.indexOfFirst {
+            it.dots == design.dots && it.openGates == design.openGates
+        }
+        val nextList = if (duplicateIndex >= 0) {
+            val matched = existing[duplicateIndex].copy(
+                loops = loops,
+                symmetry = symmetry,
+                createdAt = System.currentTimeMillis()
+            )
+            buildList(existing.size) {
+                add(matched)
+                existing.forEachIndexed { idx, item ->
+                    if (idx != duplicateIndex) add(item)
+                }
+            }
+        } else {
+            val item = GeneratedSikkuHistoryItem(
+                id = ++sikkuHistoryCounter,
+                loops = loops,
+                symmetry = symmetry,
+                formula = design.formula,
+                family = design.family,
+                squareRows = design.squareRows,
+                squareCols = design.squareCols,
+                diamondPeak = design.diamondPeak,
+                rowSequenceText = design.rowSequenceText,
+                dots = design.dots,
+                openGates = design.openGates
+            )
+            (listOf(item) + existing).take(24)
+        }
+        _sikkuHistory.value = nextList
+    }
+
+    fun restoreGeneratedSikku(item: GeneratedSikkuHistoryItem) {
         val cur = _activeDesign.value
+        val dotsChanged = cur.dots != item.dots
+        val updated = cur.copy(
+            family = item.family,
+            formula = item.formula,
+            squareRows = item.squareRows,
+            squareCols = item.squareCols,
+            diamondPeak = item.diamondPeak,
+            rowSequenceText = item.rowSequenceText,
+            dots = item.dots,
+            openGates = item.openGates,
+            vertexOffsets = if (dotsChanged) emptyMap() else cur.vertexOffsets,
+            freehandStrokes = if (dotsChanged) emptyList() else cur.freehandStrokes
+        )
+        commitDesign(updated, recordUndo = true)
+        hapticClick()
+        emitMessage("Restored ${item.loops}-stroke Sikku (${item.symmetry.label})")
+    }
+
+    fun clearSikkuHistory() {
+        if (_sikkuHistory.value.isEmpty()) return
+        _sikkuHistory.value = emptyList()
+        hapticTick()
+        emitMessage("Cleared generated Sikku history")
+    }
+
+    fun applySingleStrokeSikku(symmetry: SymmetryClass = SymmetryClass.D4) {
+        applyStrokeSikku(targetStrokes = 1, symmetry = symmetry)
+    }
+
+    fun applyStrokeSikku(
+        targetStrokes: Int,
+        symmetry: SymmetryClass = SymmetryClass.D4
+    ) {
+        val target = targetStrokes.coerceIn(1, 12)
+        val cur = _activeDesign.value
+        val prevLoops = _geometry.value.loopCount
+        if (_sikkuHistory.value.isEmpty() && cur.openGates.isNotEmpty() && prevLoops >= 1) {
+            recordGeneratedSikku(cur, prevLoops, symmetry)
+        }
         viewModelScope.launch {
             val gates = withContext(Dispatchers.Default) {
-                PrastaramEngine.findSingleStrokeSikku(cur.dots, symmetry, System.nanoTime())
+                if (target == 1) {
+                    PrastaramEngine.findSingleStrokeSikku(cur.dots, symmetry, System.nanoTime())
+                } else {
+                    PrastaramEngine.searchConstrained(cur.dots, target, symmetry, System.nanoTime())
+                }
             }
-            commitDesign(cur.copy(openGates = gates), recordUndo = true)
+            val updated = cur.copy(openGates = gates)
+            commitDesign(updated, recordUndo = true)
             hapticDoubleClick()
+            val loops = _geometry.value.loopCount
             val s = settings.value
             if (s.inkSplatterEffects) {
                 val g = _geometry.value
                 addParticles(
                     listOf((g.minX + g.maxX) * 0.5f to (g.minY + g.maxY) * 0.5f),
-                    SplatterBurstType.SIKKU_CELEBRATION
+                    if (loops == target) SplatterBurstType.SIKKU_CELEBRATION else SplatterBurstType.GATE_OPEN
                 )
             }
-            val loops = _geometry.value.loopCount
+            recordGeneratedSikku(updated, loops, symmetry)
             emitMessage("Generated $loops-stroke Sikku (${symmetry.label})")
         }
     }
@@ -2045,8 +2252,15 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
     fun applyRandomGates(symmetry: SymmetryClass = SymmetryClass.D4) {
         hapticClick()
         val cur = _activeDesign.value
+        val prevLoops = _geometry.value.loopCount
+        if (_sikkuHistory.value.isEmpty() && cur.openGates.isNotEmpty() && prevLoops >= 1) {
+            recordGeneratedSikku(cur, prevLoops, symmetry)
+        }
         val gates = PrastaramEngine.generateRandomPattern(cur.dots, symmetry, System.nanoTime())
-        commitDesign(cur.copy(openGates = gates), recordUndo = true)
+        val updated = cur.copy(openGates = gates)
+        commitDesign(updated, recordUndo = true)
+        val loops = _geometry.value.loopCount
+        recordGeneratedSikku(updated, loops, symmetry)
         val s = settings.value
         if (s.inkSplatterEffects) {
             val g = _geometry.value
@@ -2057,12 +2271,18 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
 
     fun applyConstrainedSearch(targetStrokes: Int, symmetry: SymmetryClass) {
         val cur = _activeDesign.value
+        val prevLoops = _geometry.value.loopCount
+        if (_sikkuHistory.value.isEmpty() && cur.openGates.isNotEmpty() && prevLoops >= 1) {
+            recordGeneratedSikku(cur, prevLoops, symmetry)
+        }
         viewModelScope.launch {
             val gates = withContext(Dispatchers.Default) {
                 PrastaramEngine.searchConstrained(cur.dots, targetStrokes, symmetry, System.nanoTime())
             }
-            commitDesign(cur.copy(openGates = gates), recordUndo = true)
+            val updated = cur.copy(openGates = gates)
+            commitDesign(updated, recordUndo = true)
             val found = _geometry.value.loopCount
+            recordGeneratedSikku(updated, found, symmetry)
             emitMessage("Matched $found loop${if (found == 1) "" else "s"} (${symmetry.label})")
         }
     }
@@ -2173,6 +2393,10 @@ class KolamViewModel(application: Application) : AndroidViewModel(application) {
         val cur = _activeDesign.value
         val dotSet = dots.toHashSet()
         val newSites = PrastaramEngine.findGateSites(dots).map { it.coord }.toHashSet()
+        for (c in PrastaramEngine.findDiagCrossCenters(dots)) {
+            newSites.add(GateCoord.diagBackslash(c.x2, c.y2))
+            newSites.add(GateCoord.diagSlash(c.x2, c.y2))
+        }
         val preserved = cur.openGates.filterKeys { it in newSites }
         val preservedHandles = cur.vertexOffsets.mapNotNull { (k, relOff) ->
             val owner = DotCoord(k.dotX2, k.dotY2)

@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.OpenWith
@@ -186,6 +187,7 @@ fun DrawScreen(
     val geometry by viewModel.geometry.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val drawState by viewModel.drawState.collectAsStateWithLifecycle()
+    val sikkuHistory by viewModel.sikkuHistory.collectAsStateWithLifecycle()
 
     val colorScheme = MaterialTheme.colorScheme
     val motionScheme = MaterialTheme.motionScheme
@@ -199,6 +201,7 @@ fun DrawScreen(
     var alignedAxis by remember { mutableStateOf<String?>(null) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showSikkuHistory by remember { mutableStateOf(true) }
     var activeDockTab by remember { mutableIntStateOf(0) } // 0 = Weave, 1 = Style, 2 = Canvas
 
     LaunchedEffect(settings.symmetryGuides) {
@@ -311,6 +314,7 @@ fun DrawScreen(
             },
             onDoubleTapResetZoom = { viewModel.adjustDrawZoom(1f, reset = true) },
             onGateInteract = { gate, forceState -> viewModel.interactGateOnCanvas(gate, forceState) },
+            onDiagCrossTap = { center -> viewModel.cycleDiagCrossAt(center) },
             onBeginHandleDrag = { viewModel.beginVertexHandleDrag() },
             onMoveHandle = { key, wx, wy -> viewModel.moveVertexHandle(key, wx, wy) },
             onEndHandleDrag = { viewModel.endVertexHandleDrag() },
@@ -1609,14 +1613,31 @@ fun DrawScreen(
                                                     onClick = { viewModel.cycleAxisMode() },
                                                     testTag = "draw_axis_cycle"
                                                 )
-                                                DrawFilterChip(
-                                                    label = "1-Stroke",
-                                                    selected = isSingleStrokeSikku,
-                                                    icon = Icons.Rounded.AutoAwesome,
-                                                    transparentTheme = transparentTheme,
-                                                    onClick = { viewModel.applySingleStrokeSikku() },
-                                                    testTag = "draw_single_stroke_button"
-                                                )
+                                                (1..4).forEach { strokeTarget ->
+                                                    val isMatchingStroke = geometry.loopCount == strokeTarget && design.dots.size >= 4
+                                                    DrawFilterChip(
+                                                        label = "$strokeTarget-Stroke",
+                                                        selected = isMatchingStroke,
+                                                        icon = if (strokeTarget == 1) Icons.Rounded.AutoAwesome else null,
+                                                        transparentTheme = transparentTheme,
+                                                        onClick = { viewModel.applyStrokeSikku(strokeTarget) },
+                                                        testTag = if (strokeTarget == 1) {
+                                                            "draw_single_stroke_button"
+                                                        } else {
+                                                            "draw_${strokeTarget}_stroke_button"
+                                                        }
+                                                    )
+                                                }
+                                                if (sikkuHistory.isNotEmpty()) {
+                                                    DrawFilterChip(
+                                                        label = "History (${sikkuHistory.size})",
+                                                        selected = showSikkuHistory,
+                                                        icon = Icons.Rounded.History,
+                                                        transparentTheme = transparentTheme,
+                                                        onClick = { showSikkuHistory = !showSikkuHistory },
+                                                        testTag = "draw_sikku_history_toggle"
+                                                    )
+                                                }
                                                 FilledTonalButton(
                                                     onClick = { viewModel.applyAllOpenPureWeave() },
                                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -1654,6 +1675,49 @@ fun DrawScreen(
                                                     Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(15.dp))
                                                     Spacer(Modifier.width(5.dp))
                                                     Text("Clear", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                                }
+                                            }
+                                            AnimatedVisibility(
+                                                visible = sikkuHistory.isNotEmpty() && showSikkuHistory,
+                                                enter = M3Motion.panelEnter(motionScheme, Alignment.Top),
+                                                exit = M3Motion.panelExit(motionScheme, Alignment.Top)
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .horizontalScroll(rememberScrollState())
+                                                        .testTag("draw_sikku_history_strip")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.History,
+                                                        contentDescription = "Previous generated Sikku weaves",
+                                                        tint = colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    sikkuHistory.forEach { item ->
+                                                        val isCurrent = design.dots == item.dots && design.openGates == item.openGates
+                                                        val chipLabel = if (item.formula == design.formula) {
+                                                            "${item.loops}-stroke Sikku"
+                                                        } else {
+                                                            "${item.loops}-stroke Sikku · ${item.formula}"
+                                                        }
+                                                        DrawFilterChip(
+                                                            label = chipLabel,
+                                                            selected = isCurrent,
+                                                            transparentTheme = transparentTheme,
+                                                            onClick = { viewModel.restoreGeneratedSikku(item) },
+                                                            testTag = "draw_sikku_history_item_${item.id}"
+                                                        )
+                                                    }
+                                                    TextButton(
+                                                        onClick = { viewModel.clearSikkuHistory() },
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                                        modifier = Modifier.testTag("draw_sikku_history_clear")
+                                                    ) {
+                                                        Text("Clear", style = MaterialTheme.typography.labelMedium)
+                                                    }
                                                 }
                                             }
                                             Text(

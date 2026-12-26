@@ -201,6 +201,36 @@ object PrastaramEngine {
     }
 
     /**
+     * Returns the exact 2× integer center `(cx2, cy2)` of every 2×2 square of Pulli dots
+     * `(TL, TR, BL, BR)` in [dots]. Each center hosts a tappable "Red Dot" diagonal cross gate
+     * supporting `\` (`TL↔BR`), `/` (`TR↔BL`), or both (`✕`).
+     */
+    fun findDiagCrossCenters(dots: List<DotCoord>): List<DotCoord> {
+        if (dots.size < 4) return emptyList()
+        val dotSet = dots.toHashSet()
+        val centers = ArrayList<DotCoord>(dots.size)
+        for (tl in dots) {
+            val tr = DotCoord(tl.x2 + 2, tl.y2)
+            val bl = DotCoord(tl.x2, tl.y2 + 2)
+            val br = DotCoord(tl.x2 + 2, tl.y2 + 2)
+            if (tr in dotSet && bl in dotSet && br in dotSet) {
+                centers.add(DotCoord(tl.x2 + 1, tl.y2 + 1))
+            }
+        }
+        return centers.sortedWith(compareBy({ it.y2 }, { it.x2 }))
+    }
+
+    private data class DiagJump(
+        val targetWall: GateCoord,
+        val arrivalDirX: Int,
+        val arrivalDirY: Int,
+        val arrivalDot: DotCoord,
+        val depControl: GridPoint,
+        val midPoint: GridPoint,
+        val arrControl: GridPoint
+    )
+
+    /**
      * Returns the two dot-wall coordinates `(wallOnDotA, wallOnDotB)` bridged by a staggered [site].
      */
     private fun staggeredWallEndpoints(site: GateSite): Pair<GateCoord, GateCoord> {
@@ -521,6 +551,84 @@ object PrastaramEngine {
         val clampedRadius = loopRadius.coerceIn(0.22f, 0.52f)
         val bounceScale = clampedRadius / 0.5f
 
+        // Build exact 4-regular diagonal cross bridges through active "Red Dot" centers.
+        val diagCenters = findDiagCrossCenters(dots)
+        val diagBridge = HashMap<EdgeKey, DiagJump>()
+        if (diagCenters.isNotEmpty() && openGates.isNotEmpty()) {
+            for (c in diagCenters) {
+                val cx2 = c.x2
+                val cy2 = c.y2
+                val bsOpen = isGateOpen(GateCoord.diagBackslash(cx2, cy2), openGates)
+                val slOpen = isGateOpen(GateCoord.diagSlash(cx2, cy2), openGates)
+                if (!bsOpen && !slOpen) continue
+                val tl = DotCoord(cx2 - 1, cy2 - 1)
+                val tr = DotCoord(cx2 + 1, cy2 - 1)
+                val br = DotCoord(cx2 + 1, cy2 + 1)
+                val bl = DotCoord(cx2 - 1, cy2 + 1)
+                val wallT = GateCoord(cx2, cy2 - 1)
+                val wallR = GateCoord(cx2 + 1, cy2)
+                val wallB = GateCoord(cx2, cy2 + 1)
+                val wallL = GateCoord(cx2 - 1, cy2)
+                val mid = GridPoint(cx2 / 2f, cy2 / 2f)
+                // Offset control points along a smooth S-ribbon so `\` and `/` form
+                // distinct, plump 4-petal eye-loops around the Red Dot instead of overlapping `+` bars.
+                val a = 0.265f
+                val b = 0.125f
+                if (bsOpen) {
+                    diagBridge[EdgeKey(wallL.x2, wallL.y2, 1, -1)] = DiagJump(
+                        targetWall = wallR, arrivalDirX = 1, arrivalDirY = -1, arrivalDot = br,
+                        depControl = GridPoint(mid.x - a, mid.y - b),
+                        midPoint = mid,
+                        arrControl = GridPoint(mid.x + a, mid.y + b)
+                    )
+                    diagBridge[EdgeKey(wallR.x2, wallR.y2, -1, 1)] = DiagJump(
+                        targetWall = wallL, arrivalDirX = -1, arrivalDirY = 1, arrivalDot = tl,
+                        depControl = GridPoint(mid.x + a, mid.y + b),
+                        midPoint = mid,
+                        arrControl = GridPoint(mid.x - a, mid.y - b)
+                    )
+                    diagBridge[EdgeKey(wallT.x2, wallT.y2, -1, 1)] = DiagJump(
+                        targetWall = wallB, arrivalDirX = -1, arrivalDirY = 1, arrivalDot = br,
+                        depControl = GridPoint(mid.x - b, mid.y - a),
+                        midPoint = mid,
+                        arrControl = GridPoint(mid.x + b, mid.y + a)
+                    )
+                    diagBridge[EdgeKey(wallB.x2, wallB.y2, 1, -1)] = DiagJump(
+                        targetWall = wallT, arrivalDirX = 1, arrivalDirY = -1, arrivalDot = tl,
+                        depControl = GridPoint(mid.x + b, mid.y + a),
+                        midPoint = mid,
+                        arrControl = GridPoint(mid.x - b, mid.y - a)
+                    )
+                }
+                if (slOpen) {
+                    diagBridge[EdgeKey(wallT.x2, wallT.y2, 1, 1)] = DiagJump(
+                        targetWall = wallB, arrivalDirX = 1, arrivalDirY = 1, arrivalDot = bl,
+                        depControl = GridPoint(mid.x + b, mid.y - a),
+                        midPoint = mid,
+                        arrControl = GridPoint(mid.x - b, mid.y + a)
+                    )
+                    diagBridge[EdgeKey(wallB.x2, wallB.y2, -1, -1)] = DiagJump(
+                        targetWall = wallT, arrivalDirX = -1, arrivalDirY = -1, arrivalDot = tr,
+                        depControl = GridPoint(mid.x - b, mid.y + a),
+                        midPoint = mid,
+                        arrControl = GridPoint(mid.x + b, mid.y - a)
+                    )
+                    diagBridge[EdgeKey(wallR.x2, wallR.y2, -1, -1)] = DiagJump(
+                        targetWall = wallL, arrivalDirX = -1, arrivalDirY = -1, arrivalDot = bl,
+                        depControl = GridPoint(mid.x + a, mid.y - b),
+                        midPoint = mid,
+                        arrControl = GridPoint(mid.x - a, mid.y + b)
+                    )
+                    diagBridge[EdgeKey(wallL.x2, wallL.y2, 1, 1)] = DiagJump(
+                        targetWall = wallR, arrivalDirX = 1, arrivalDirY = 1, arrivalDot = tr,
+                        depControl = GridPoint(mid.x - a, mid.y + b),
+                        midPoint = mid,
+                        arrControl = GridPoint(mid.x + a, mid.y - b)
+                    )
+                }
+            }
+        }
+
         val visited = HashSet<EdgeKey>(dots.size * 4)
         val loops = ArrayList<KolamLoop>()
         val handleMap = LinkedHashMap<LoopHandleKey, LoopHandleInfo>()
@@ -539,10 +647,80 @@ object PrastaramEngine {
                 val tracedNodes = ArrayList<TracedLoopNode>()
                 var curr = startRay
                 var guard = 0
+                var prevWasDiagJump = false
                 val maxSteps = dots.size * 4 + 8
 
                 while (curr !in visited && guard < maxSteps) {
                     visited.add(curr)
+                    val diagJump = diagBridge[curr]
+                    if (diagJump != null) {
+                        val reverseJumpKey = EdgeKey(
+                            diagJump.targetWall.x2,
+                            diagJump.targetWall.y2,
+                            -diagJump.arrivalDirX,
+                            -diagJump.arrivalDirY
+                        )
+                        visited.add(reverseJumpKey)
+                        val depPt = GridPoint(curr.x4 / 2f, curr.y4 / 2f)
+                        val depDot1 = DotCoord(curr.x4, curr.y4 + curr.dirY)
+                        val depDot2 = DotCoord(curr.x4 + curr.dirX, curr.y4)
+                        val depDot = if (depDot1 in dotSet) depDot1 else depDot2
+                        val ctrlCurvature = max(curvature, 0.85f)
+                        tracedNodes.add(
+                            TracedLoopNode(
+                                point = depPt,
+                                basePoint = depPt,
+                                owningDot = depDot,
+                                isPulled = false,
+                                cornerCurvature = curvature
+                            )
+                        )
+                        tracedNodes.add(
+                            TracedLoopNode(
+                                point = diagJump.depControl,
+                                basePoint = diagJump.depControl,
+                                owningDot = depDot,
+                                isPulled = false,
+                                cornerCurvature = ctrlCurvature
+                            )
+                        )
+                        tracedNodes.add(
+                            TracedLoopNode(
+                                point = diagJump.midPoint,
+                                basePoint = diagJump.midPoint,
+                                owningDot = depDot,
+                                isPulled = false,
+                                cornerCurvature = 0f
+                            )
+                        )
+                        tracedNodes.add(
+                            TracedLoopNode(
+                                point = diagJump.arrControl,
+                                basePoint = diagJump.arrControl,
+                                owningDot = diagJump.arrivalDot,
+                                isPulled = false,
+                                cornerCurvature = ctrlCurvature
+                            )
+                        )
+                        val arrivalGate = diagJump.targetWall
+                        val site = siteMap[arrivalGate]
+                        val arrStaggered = staggeredWallBridge[arrivalGate]
+                        val hitVerticalWall = (diagJump.arrivalDot.y2 == arrivalGate.y2)
+                        val isGateOpen = site != null && isGateOpen(arrivalGate, openGates)
+                        curr = when {
+                            arrStaggered != null -> {
+                                val targetWall = arrStaggered.first
+                                EdgeKey(targetWall.x2, targetWall.y2, diagJump.arrivalDirX, diagJump.arrivalDirY)
+                            }
+                            isGateOpen -> EdgeKey(arrivalGate.x2, arrivalGate.y2, diagJump.arrivalDirX, diagJump.arrivalDirY)
+                            hitVerticalWall -> EdgeKey(arrivalGate.x2, arrivalGate.y2, -diagJump.arrivalDirX, diagJump.arrivalDirY)
+                            else -> EdgeKey(arrivalGate.x2, arrivalGate.y2, diagJump.arrivalDirX, -diagJump.arrivalDirY)
+                        }
+                        prevWasDiagJump = true
+                        guard++
+                        continue
+                    }
+
                     val ex2 = curr.x4 + curr.dirX
                     val ey2 = curr.y4 + curr.dirY
                     val reverseKey = EdgeKey(ex2, ey2, -curr.dirX, -curr.dirY)
@@ -555,8 +733,9 @@ object PrastaramEngine {
                     val departureGate = GateCoord(curr.x4, curr.y4)
                     val departureSite = siteMap[departureGate]
                     val depStaggered = staggeredWallBridge[departureGate]
-                    val isDepartureOpen = depStaggered != null ||
+                    val isDepartureOpen = prevWasDiagJump || depStaggered != null ||
                         (departureSite != null && isGateOpen(departureGate, openGates))
+                    prevWasDiagJump = false
 
                     val rawX = curr.x4 / 2f
                     val rawY = curr.y4 / 2f
@@ -644,6 +823,16 @@ object PrastaramEngine {
                         else -> EdgeKey(ex2, ey2, curr.dirX, -curr.dirY)
                     }
                     guard++
+                }
+
+                if (prevWasDiagJump && tracedNodes.isNotEmpty()) {
+                    val closingPt = GridPoint(curr.x4 / 2f, curr.y4 / 2f)
+                    tracedNodes[0] = tracedNodes[0].copy(
+                        point = closingPt,
+                        basePoint = closingPt,
+                        isPulled = false,
+                        cornerCurvature = curvature
+                    )
                 }
 
                 if (tracedNodes.size >= 3) {
@@ -1690,7 +1879,8 @@ object PrastaramEngine {
             maxY = maxY,
             loopHandles = loopHandles,
             markerStrokeMetrics = markerMetrics,
-            markerTotalLength = markerTotalLen
+            markerTotalLength = markerTotalLen,
+            diagCrossCenters = findDiagCrossCenters(design.dots)
         )
     }
 
